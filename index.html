@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASCII Clownfish 3D — Z-Buffered Terminal Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #8b949e;
+      overflow: hidden;
+      font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+      user-select: none;
+    }
+
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
+      cursor: grab;
+    }
+
+    #stage.dragging {
+      cursor: grabbing;
+    }
+
+    canvas {
+      display: block;
+      background: #000000;
+    }
+
+    /* Minimalist top status line */
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: rgba(145, 152, 166, 0.72);
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 10;
+      transition: opacity 0.2s ease;
+    }
+
+    #hud.hidden {
+      opacity: 0;
+    }
+
+    /* Tiny floating control pill in bottom-right */
+    #controls {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 999px;
+      background: rgba(14, 15, 19, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(8px);
+      z-index: 20;
+      font-size: 11px;
+    }
+
+    .ctrl-btn {
+      background: transparent;
+      border: none;
+      color: rgba(185, 192, 204, 0.85);
+      font-family: inherit;
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+
+    .ctrl-btn.active {
+      color: #fa7a16;
+      background: rgba(250, 122, 22, 0.14);
+    }
+
+    .ctrl-sep {
+      width: 1px;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    @media (max-width: 640px) {
+      #hud {
+        font-size: 10px;
+        top: 8px;
+      }
+      #controls {
+        right: 10px;
+        bottom: 10px;
+        gap: 3px;
+        padding: 4px 6px;
+      }
+      .ctrl-btn {
+        padding: 4px 6px;
+        font-size: 10px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="asciiCanvas"></canvas>
+    <div id="hud">tail 1.2 Hz · spd 0.84 · hdg +042° · 60 fps</div>
+    <div id="controls">
+      <button id="btnPlay" class="ctrl-btn" title="Play / Pause">Pause</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnOrbit" class="ctrl-btn active" title="Toggle Auto-Orbit / Drag Camera">Orbit</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnSpeed" class="ctrl-btn" title="Cycle Simulation Speed">1.0×</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnHud" class="ctrl-btn" title="Toggle Status HUD">HUD</button>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * TRUE 3D Z-BUFFERED ASCII CLOWNFISH & SEA ANEMONE ENGINE
+     * ============================================================================
+     * - Full 3D perspective camera + per-cell Float32 Z-buffer
+     * - Parametric 3D volumetric clownfish with traveling spine wave, turn-bend,
+     *   3D fins (caudal, front/rear dorsal, anal, pelvic, rowing pectorals),
+     *   three white bands with black outlines, and glossy 3D eyes
+     * - 52 lush 3D tubular sea anemone tentacles (foreground & background)
+     *   with 15-node chain physics, ocean surge, and 3D fish-body collision
+     * - Pure #000000 background, 60 FPS typed-array rasterizer
+     */
+    (function () {
+      'use strict';
+
+      const stage = document.getElementById('stage');
+      const canvas = document.getElementById('asciiCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const hudEl = document.getElementById('hud');
+
+      const btnPlay = document.getElementById('btnPlay');
+      const btnOrbit = document.getElementById('btnOrbit');
+      const btnSpeed = document.getElementById('btnSpeed');
+      const btnHud = document.getElementById('btnHud');
+
+      // ------------------------------------------------------------------------
+      // Grid & Framebuffer State (Pre-allocated Typed Arrays)
+      // ------------------------------------------------------------------------
+      let cols = 120;
+      let rows = 68;
+      let cellW = 10;
+      let cellH = 16;
+      let fontSize = 14;
+      let dpr = 1;
+
+      let zBuf = new Float32Array(0);
+      let charBuf = new Uint16Array(0);
+      let rBuf = new Uint8Array(0);
+      let gBuf = new Uint8Array(0);
+      let bBuf = new Uint8Array(0);
+
+      // Character luminance ramp (dark -> bright)
+      const SHADE_RAMP = '.,:-=+*#%@';
+      const SHADE_CODES = new Uint16Array(SHADE_RAMP.length);
+      for (let i = 0; i < SHADE_RAMP.length; i++) {
+        SHADE_CODES[i] = SHADE_RAMP.charCodeAt(i);
+      }
+
+      // ------------------------------------------------------------------------
+      // Simulation & Camera State
+      // ------------------------------------------------------------------------
+      const state = {
+        paused: false,
+        autoOrbit: false,
+        showHud: true,
+        speedIdx: 1,
+        speeds: [0.5, 1.0, 1.6],
+        time: 0,
+        fps: 60,
+        fpsAccum: 0,
+        fpsFrames: 0,
+        lastFpsTime: performance.now(),
+      };
+
+      const cam = {
+        yaw: 0.08,
+        pitch: 0.14,
+        dist: 3.35,
+        targetX: 0,
+        targetY: -0.05,
+        targetZ: 0,
+        fovScale: 1.0,
+        // Precomputed camera basis vectors
+        cx: 0, cy: 0, cz: 0,
+        rx: 1, ry: 0, rz: 0,
+        ux: 0, uy: 1, uz: 0,
+        fx: 0, fy: 0, fz: -1,
+      };
+
+      // Key light (top-front-left) and soft rim light
+      const LIGHT_X = -0.45, LIGHT_Y = 0.72, LIGHT_Z = 0.53;
+      const RIM_X = 0.62, RIM_Y = 0.35, RIM_Z = -0.70;
+
+      // Pointer drag (orbit) & hover water current
+      const pointer = {
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        worldX: 0,
+        worldY: 0,
+        vx: 0,
+        vy: 0,
+        active: false,
+      };
+
+      // ------------------------------------------------------------------------
+      // Resize & Buffer Allocation
+      // ------------------------------------------------------------------------
+      function resize() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        // Fit a clean centered 4:3 / near-square terminal viewport
+        const aspect = vw < 640 ? 0.85 : 1.18;
+        let boxW = vw;
+        let boxH = vh;
+        if (vw / vh > aspect) {
+          boxW = Math.floor(vh * aspect);
+        } else {
+          boxH = Math.floor(vw / aspect);
+        }
+
+        canvas.style.width = `${boxW}px`;
+        canvas.style.height = `${boxH}px`;
+        canvas.width = Math.max(320, Math.floor(boxW * dpr));
+        canvas.height = Math.max(320, Math.floor(boxH * dpr));
+
+        // Dense crisp character grid (~118x68 on desktop, ~76x54 on mobile)
+        cols = vw < 640 ? 78 : vw < 1024 ? 104 : 122;
+        cellW = canvas.width / cols;
+        cellH = cellW * 1.62;
+        rows = Math.max(40, Math.floor(canvas.height / cellH));
+        // Re-center vertically by adjusting cellH slightly
+        cellH = canvas.height / rows;
+        fontSize = Math.max(8, Math.floor(cellH * 0.92));
+
+        const total = cols * rows;
+        zBuf = new Float32Array(total);
+        charBuf = new Uint16Array(total);
+        rBuf = new Uint8Array(total);
+        gBuf = new Uint8Array(total);
+        bBuf = new Uint8Array(total);
+
+        cam.fovScale = Math.min(cols * 0.62, rows * 1.02) * 1.18;
+      }
+
+      function updateCameraBasis() {
+        const cosP = Math.cos(cam.pitch);
+        const sinP = Math.sin(cam.pitch);
+        const cosY = Math.cos(cam.yaw);
+        const sinY = Math.sin(cam.yaw);
+
+        cam.cx = cam.targetX + cam.dist * cosP * sinY;
+        cam.cy = cam.targetY + cam.dist * sinP;
+        cam.cz = cam.targetZ + cam.dist * cosP * cosY;
+
+        // Forward vector (from camera to target)
+        let fx = cam.targetX - cam.cx;
+        let fy = cam.targetY - cam.cy;
+        let fz = cam.targetZ - cam.cz;
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        cam.fx = fx / fl; cam.fy = fy / fl; cam.fz = fz / fl;
+
+        // Right = normalize(cross(forward, worldUp(0,1,0)))
+        let rx = -cam.fz;
+        let ry = 0;
+        let rz = cam.fx;
+        const rl = Math.hypot(rx, rz) || 1;
+        cam.rx = rx / rl; cam.ry = 0; cam.rz = rz / rl;
+
+        // Up = cross(right, forward)
+        cam.ux = cam.ry * cam.fz - cam.rz * cam.fy;
+        cam.uy = cam.rz * cam.fx - cam.rx * cam.fz;
+        cam.uz = cam.rx * cam.fy - cam.ry * cam.fx;
+      }
+
+      // ------------------------------------------------------------------------
+      // Fast 3D Projection & Z-Buffered Cell Plotter
+      // ------------------------------------------------------------------------
+      const CHAR_ASPECT = 0.58; // Monospace character width / height ratio
+
+      function plot3D(wx, wy, wz, chCode, r, g, b) {
+        const dx = wx - cam.cx;
+        const dy = wy - cam.cy;
+        const dz = wz - cam.cz;
+
+        const cz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+        if (cz <= 0.25) return;
+
+        const cx = dx * cam.rx + dy * cam.ry + dz * cam.rz;
+        const cy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
+
+        const invZ = cam.fovScale / cz;
+        const gx = Math.round(cols * 0.5 + cx * invZ);
+        const gy = Math.round(rows * 0.5 - cy * invZ * CHAR_ASPECT);
+
+        if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) return;
+
+        const idx = gy * cols + gx;
+        if (cz < zBuf[idx]) {
+          zBuf[idx] = cz;
+          charBuf[idx] = chCode;
+          rBuf[idx] = r;
+          gBuf[idx] = g;
+          bBuf[idx] = b;
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 1. TRUE 3D SEA ANEMONE BED (52 Lush Tubular Tentacles)
+      // ------------------------------------------------------------------------
+      const TENTACLE_COUNT = 54;
+      const TENTACLE_NODES = 15;
+      const tentacles = [];
+
+      // Deterministic PRNG for consistent lush layout
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function initAnemone() {
+        tentacles.length = 0;
+        const rand = mulberry32(4207);
+
+        for (let i = 0; i < TENTACLE_COUNT; i++) {
+          // Distribute across a curved rocky reef mound spanning bottom & sides
+          // Some in front (z > 0.25), some in middle, some behind (z < -0.25)
+          const ring = Math.sqrt((i + 0.5) / TENTACLE_COUNT);
+          const angle = i * 2.3999632 + (rand() - 0.5) * 0.25; // Golden angle spiral
+
+          const rootX = Math.cos(angle) * ring * 1.48;
+          const rootZ = Math.sin(angle) * ring * 1.12;
+          // Curved mound height: higher in center-back, sloping down on edges
+          const moundY = -0.82 - (rootX * rootX * 0.14 + rootZ * rootZ * 0.12) + (rand() - 0.5) * 0.06;
+
+          const totalLen = 0.88 + rand() * 0.56 - ring * 0.15;
+          const segLen = totalLen / (TENTACLE_NODES - 1);
+          const baseRadius = 0.052 + rand() * 0.022;
+
+          // Outward flare from mound center
+          const flareX = rootX * 0.42 + (rand() - 0.5) * 0.22;
+          const flareZ = rootZ * 0.42 + (rand() - 0.5) * 0.22;
+
+          const nodes = [];
+          for (let n = 0; n < TENTACLE_NODES; n++) {
+            const t = n / (TENTACLE_NODES - 1);
+            const curve = t * t * 0.55;
+            const x = rootX + flareX * curve;
+            const y = moundY + t * totalLen * 0.94;
+            const z = rootZ + flareZ * curve;
+            nodes.push({
+              x, y, z,
+              restX: x, restY: y, restZ: z,
+              vx: 0, vy: 0, vz: 0,
+            });
+          }
+
+          tentacles.push({
+            nodes,
+            segLen,
+            baseRadius,
+            phase: rand() * Math.PI * 2,
+            freq: 0.95 + rand() * 0.45,
+            hueShift: (rand() - 0.5) * 18,
+          });
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 2. TRUE 3D VOLUMETRIC CLOWNFISH (Spline Path + Spine Kinematics)
+      // ------------------------------------------------------------------------
+      const fish = {
+        x: 0, y: 0.1, z: 0,
+        vx: 0, vy: 0, vz: 0,
+        // Local orthonormal frame: forward (fx,fy,fz), right (rx,ry,rz), up (ux,uy,uz)
+        fx: 1, fy: 0, fz: 0,
+        rx: 0, ry: 0, rz: 1,
+        ux: 0, uy: 1, uz: 0,
+        pathT: 0.35,
+        tailPhase: 0,
+        tailHz: 1.25,
+        pecPhase: 0,
+        speed: 0.85,
+        turnBend: 0,
+        roll: 0,
+        headingDeg: 0,
+        length: 1.38,
+        // Spine sample points in world space for fast 3D tentacle collision
+        spineWorld: [
+          { x: 0, y: 0, z: 0, r: 0.24 },
+          { x: 0, y: 0, z: 0, r: 0.30 },
+          { x: 0, y: 0, z: 0, r: 0.26 },
+          { x: 0, y: 0, z: 0, r: 0.18 },
+        ],
+      };
+
+      // Smooth 3D figure-8 / weaving spline through, over, behind, and in front of tentacles
+      function evalSwimPath(t) {
+        const s = t * 0.46;
+        // Lissajous-inspired organic 3D weaving loop
+        const x = Math.sin(s) * 1.12 + Math.sin(s * 2.0 + 0.6) * 0.18;
+        const y = 0.04 + Math.sin(s * 1.5 + 0.4) * 0.46 + Math.cos(s * 0.5) * 0.14;
+        const z = Math.sin(s * 2.0) * 0.72 + Math.cos(s) * 0.28;
+        return { x, y, z };
+      }
+
+      function updateFish(dt) {
+        // Modulate speed organically (faster on climbs/turns, gentle glide through tentacles)
+        const pNow = evalSwimPath(fish.pathT);
+        const pAhead = evalSwimPath(fish.pathT + 0.04);
+        const pFar = evalSwimPath(fish.pathT + 0.12);
+
+        // Tangent & curvature
+        let tx = pAhead.x - pNow.x;
+        let ty = pAhead.y - pNow.y;
+        let tz = pAhead.z - pNow.z;
+        const tl = Math.hypot(tx, ty, tz) || 1;
+        tx /= tl; ty /= tl; tz /= tl;
+
+        let t2x = pFar.x - pAhead.x;
+        let t2y = pFar.y - pAhead.y;
+        let t2z = pFar.z - pAhead.z;
+        const t2l = Math.hypot(t2x, t2y, t2z) || 1;
+        t2x /= t2l; t2y /= t2l; t2z /= t2l;
+
+        // Lateral curvature for turning flex & banking roll
+        const crossY = tx * t2z - tz * t2x;
+        const targetBend = Math.max(-0.42, Math.min(0.42, crossY * 2.8));
+        fish.turnBend += (targetBend - fish.turnBend) * Math.min(1, dt * 4.5);
+
+        const climbEffort = Math.max(0, ty) * 0.55 + Math.abs(fish.turnBend) * 0.9;
+        const targetHz = 1.05 + climbEffort * 1.15;
+        fish.tailHz += (targetHz - fish.tailHz) * Math.min(1, dt * 3.0);
+
+        const speedMult = state.speeds[state.speedIdx];
+        fish.tailPhase += Math.PI * 2 * fish.tailHz * speedMult * dt;
+        fish.pecPhase += Math.PI * 2 * (fish.tailHz * 0.92) * speedMult * dt;
+
+        // Pulsatile thrust synced with tail beat
+        const thrust = 0.86 + 0.18 * Math.sin(fish.tailPhase * 2.0);
+        fish.speed = (0.72 + climbEffort * 0.45) * thrust;
+        fish.pathT += fish.speed * speedMult * dt * 0.72;
+
+        const pos = evalSwimPath(fish.pathT);
+        fish.vx = (pos.x - fish.x) / Math.max(0.001, dt);
+        fish.vy = (pos.y - fish.y) / Math.max(0.001, dt);
+        fish.vz = (pos.z - fish.z) / Math.max(0.001, dt);
+        fish.x = pos.x;
+        fish.y = pos.y;
+        fish.z = pos.z;
+
+        // Build smooth 3D orthonormal frame (forward, right, up with banking roll)
+        fish.fx = tx; fish.fy = ty; fish.fz = tz;
+
+        let rx = -tz;
+        let ry = 0;
+        let rz = tx;
+        const rl = Math.hypot(rx, rz) || 1;
+        rx /= rl; rz /= rl;
+
+        let ux = ry * tz - rz * ty;
+        let uy = rz * tx - rx * tz;
+        let uz = rx * ty - ry * tx;
+        const ul = Math.hypot(ux, uy, uz) || 1;
+        ux /= ul; uy /= ul; uz /= ul;
+
+        // Bank gently into turns
+        const targetRoll = fish.turnBend * 0.65;
+        fish.roll += (targetRoll - fish.roll) * Math.min(1, dt * 4.0);
+        const cR = Math.cos(fish.roll);
+        const sR = Math.sin(fish.roll);
+
+        fish.rx = rx * cR + ux * sR;
+        fish.ry = ry * cR + uy * sR;
+        fish.rz = rz * cR + uz * sR;
+
+        fish.ux = ux * cR - rx * sR;
+        fish.uy = uy * cR - ry * sR;
+        fish.uz = uz * cR - rz * sR;
+
+        fish.headingDeg = Math.round((Math.atan2(fish.fx, fish.fz) * 180) / Math.PI);
+
+        // Update 4 collision spheres along the fish's 3D spine
+        const uSamples = [0.15, 0.42, 0.68, 0.92];
+        for (let i = 0; i < 4; i++) {
+          const u = uSamples[i];
+          const lx = (0.45 - u) * fish.length;
+          const lz = evalSpineBend(u);
+          fish.spineWorld[i].x = fish.x + fish.fx * lx + fish.rx * lz;
+          fish.spineWorld[i].y = fish.y + fish.fy * lx + fish.ry * lz;
+          fish.spineWorld[i].z = fish.z + fish.fz * lx + fish.rz * lz;
+        }
+      }
+
+      // Lateral spine displacement in local fish space (u = 0 snout .. 1 tail base)
+      function evalSpineBend(u) {
+        const waveAmp = 0.02 + 0.17 * u * u;
+        const wave = Math.sin(fish.tailPhase - u * 4.6) * waveAmp;
+        const turn = fish.turnBend * u * u * 0.48;
+        return wave + turn;
+      }
+
+      // ------------------------------------------------------------------------
+      // Update 3D Anemone Physics (Current + Spring + 3D Fish Collision)
+      // ------------------------------------------------------------------------
+      function updateAnemone(dt) {
+        const speedMult = state.speeds[state.speedIdx];
+        const t = state.time;
+
+        for (let i = 0; i < TENTACLE_COUNT; i++) {
+          const tent = tentacles[i];
+          const nodes = tent.nodes;
+
+          // Root stays anchored on reef mound
+          nodes[0].x = nodes[0].restX;
+          nodes[0].y = nodes[0].restY;
+          nodes[0].z = nodes[0].restZ;
+
+          for (let n = 1; n < TENTACLE_NODES; n++) {
+            const node = nodes[n];
+            const frac = n / (TENTACLE_NODES - 1);
+
+            // 1. Ambient ocean surge + traveling wave from root to tip
+            const wavePhase = t * 1.4 * tent.freq - frac * 2.5 + tent.phase;
+            const surgeX = Math.sin(wavePhase) * 0.16 * frac + Math.cos(t * 0.65 + tent.phase * 0.5) * 0.08 * frac;
+            const surgeZ = Math.cos(wavePhase * 0.85) * 0.14 * frac;
+            const surgeY = Math.sin(wavePhase * 0.5) * 0.03 * frac;
+
+            const targetX = node.restX + surgeX;
+            const targetY = node.restY + surgeY;
+            const targetZ = node.restZ + surgeZ;
+
+            // 2. Spring restoration (stronger near root, looser near tip)
+            const k = 11.5 * (1.2 - frac * 0.55);
+            let ax = (targetX - node.x) * k;
+            let ay = (targetY - node.y) * k;
+            let az = (targetZ - node.z) * k;
+
+            // 3. Subtle pointer hover water current
+            if (pointer.active && !pointer.dragging) {
+              const pdx = node.x - pointer.worldX;
+              const pdy = node.y - pointer.worldY;
+              const pDist2 = pdx * pdx + pdy * pdy;
+              if (pDist2 < 0.75) {
+                const influence = (1 - Math.sqrt(pDist2) / 0.87) * frac;
+                ax += pointer.vx * influence * 2.2;
+                ay += pointer.vy * influence * 2.2;
+              }
+            }
+
+            // Integrate with viscous water damping
+            const damp = Math.exp(-5.2 * dt);
+            node.vx = (node.vx + ax * dt) * damp;
+            node.vy = (node.vy + ay * dt) * damp;
+            node.vz = (node.vz + az * dt) * damp;
+
+            node.x += node.vx * dt * speedMult;
+            node.y += node.vy * dt * speedMult;
+            node.z += node.vz * dt * speedMult;
+
+            // 4. 3D Collision repulsion against clownfish's 3D body spheres + wake
+            for (let s = 0; s < 4; s++) {
+              const sp = fish.spineWorld[s];
+              const dx = node.x - sp.x;
+              const dy = node.y - sp.y;
+              const dz = node.z - sp.z;
+              const d2 = dx * dx + dy * dy + dz * dz;
+              const minR = sp.r + tent.baseRadius * (1.1 - frac * 0.3);
+              if (d2 < minR * minR && d2 > 1e-6) {
+                const d = Math.sqrt(d2);
+                const push = (minR - d) / d;
+                node.x += dx * push * 0.85;
+                node.y += dy * push * 0.85;
+                node.z += dz * push * 0.85;
+                // Add slight wake impulse from fish velocity
+                node.vx += fish.vx * 0.14;
+                node.vy += fish.vy * 0.14;
+                node.vz += fish.vz * 0.14;
+              }
+            }
+          }
+
+          // 5. Distance constraint pass to preserve tentacle length
+          for (let iter = 0; iter < 2; iter++) {
+            for (let n = 1; n < TENTACLE_NODES; n++) {
+              const prev = nodes[n - 1];
+              const curr = nodes[n];
+              const dx = curr.x - prev.x;
+              const dy = curr.y - prev.y;
+              const dz = curr.z - prev.z;
+              const dist = Math.hypot(dx, dy, dz) || 1e-4;
+              const diff = (dist - tent.segLen) / dist;
+              curr.x -= dx * diff * 0.9;
+              curr.y -= dy * diff * 0.9;
+              curr.z -= dz * diff * 0.9;
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // Render 3D Tubular Sea Anemone Tentacles
+      // ------------------------------------------------------------------------
+      function renderAnemone() {
+        const ringSamples = 7;
+
+        for (let i = 0; i < TENTACLE_COUNT; i++) {
+          const tent = tentacles[i];
+          const nodes = tent.nodes;
+
+          for (let n = 0; n < TENTACLE_NODES - 1; n++) {
+            const p0 = nodes[n];
+            const p1 = nodes[n + 1];
+            const t0 = n / (TENTACLE_NODES - 1);
+            const t1 = (n + 1) / (TENTACLE_NODES - 1);
+
+            // Segment tangent
+            let tx = p1.x - p0.x;
+            let ty = p1.y - p0.y;
+            let tz = p1.z - p0.z;
+            const tl = Math.hypot(tx, ty, tz) || 1e-4;
+            tx /= tl; ty /= tl; tz /= tl;
+
+            // Construct perpendicular frame (b1, b2) around segment axis
+            let ax = Math.abs(ty) < 0.9 ? 0 : 1;
+            let ay = Math.abs(ty) < 0.9 ? 1 : 0;
+            let az = 0;
+            let b1x = ty * az - tz * ay;
+            let b1y = tz * ax - tx * az;
+            let b1z = tx * ay - ty * ax;
+            const b1l = Math.hypot(b1x, b1y, b1z) || 1;
+            b1x /= b1l; b1y /= b1l; b1z /= b1l;
+
+            const b2x = ty * b1z - tz * b1y;
+            const b2y = tz * b1x - tx * b1z;
+            const b2z = tx * b1y - ty * b1x;
+
+            // Choose directional character from screen-projected lean
+            const screenLean = tx * cam.rx + tz * cam.rz;
+            let dirChar = 124; // '|'
+            if (screenLean > 0.32) dirChar = 47;       // '/'
+            else if (screenLean < -0.32) dirChar = 92; // '\'
+
+            // Subdivide segment lengthwise for solid tubular coverage
+            const subSteps = 3;
+            for (let s = 0; s < subSteps; s++) {
+              const st = s / subSteps;
+              const frac = t0 + (t1 - t0) * st;
+              const cx = p0.x + (p1.x - p0.x) * st;
+              const cy = p0.y + (p1.y - p0.y) * st;
+              const cz = p0.z + (p1.z - p0.z) * st;
+
+              // Tapering radius with subtle bulbous tip at frac > 0.85
+              let rad = tent.baseRadius * (1.0 - frac * 0.48);
+              if (frac > 0.84) {
+                const bulb = Math.sin(((frac - 0.84) / 0.16) * Math.PI);
+                rad += tent.baseRadius * 0.24 * bulb;
+              }
+
+              // Stalk color: cool slate-grey / silver-lavender -> soft pastel violet/magenta tip
+              const tipBlend = Math.max(0, (frac - 0.66) / 0.34);
+              const baseR = 98 + frac * 72 + tipBlend * 48 + tent.hueShift * 0.5;
+              const baseG = 102 + frac * 68 - tipBlend * 18;
+              const baseB = 120 + frac * 76 + tipBlend * 32;
+
+              // Sample around cylinder circumference
+              for (let k = 0; k < ringSamples; k++) {
+                const ang = (k / ringSamples) * Math.PI * 2;
+                const ca = Math.cos(ang);
+                const sa = Math.sin(ang);
+
+                const nx = b1x * ca + b2x * sa;
+                const ny = b1y * ca + b2y * sa;
+                const nz = b1z * ca + b2z * sa;
+
+                const wx = cx + nx * rad;
+                const wy = cy + ny * rad;
+                const wz = cz + nz * rad;
+
+                // 3D directional lighting + soft rim
+                const ndl = Math.max(0, nx * LIGHT_X + ny * LIGHT_Y + nz * LIGHT_Z);
+                const rim = Math.max(0, nx * RIM_X + ny * RIM_Y + nz * RIM_Z) * 0.32;
+                const lum = Math.min(1, 0.22 + ndl * 0.72 + rim);
+
+                // Pick textured ASCII glyph based on luminance & orientation
+                let chCode;
+                if (frac > 0.90) {
+                  chCode = lum > 0.65 ? 64 : lum > 0.42 ? 111 : 58; // '@' 'o' ':'
+                } else if (lum > 0.76) {
+                  chCode = 35; // '#'
+                } else if (lum > 0.56) {
+                  chCode = 73; // 'I'
+                } else if (lum > 0.38) {
+                  chCode = dirChar; // '|' '/' '\'
+                } else {
+                  chCode = 58; // ':'
+                }
+
+                const shade = 0.42 + lum * 0.68;
+                const r = Math.min(255, Math.max(0, Math.round(baseR * shade)));
+                const g = Math.min(255, Math.max(0, Math.round(baseG * shade)));
+                const b = Math.min(255, Math.max(0, Math.round(baseB * shade)));
+
+                plot3D(wx, wy, wz, chCode, r, g, b);
+              }
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // Render True 3D Volumetric Clownfish (Body + 3D Fins + Glossy Eyes)
+      // ------------------------------------------------------------------------
+      function localToWorld(lx, ly, lz) {
+        return {
+          x: fish.x + fish.fx * lx + fish.ux * ly + fish.rx * lz,
+          y: fish.y + fish.fy * lx + fish.uy * ly + fish.ry * lz,
+          z: fish.z + fish.fz * lx + fish.uz * ly + fish.rz * lz,
+        };
+      }
+
+      function normalToWorld(nlx, nly, nlz) {
+        return {
+          x: fish.fx * nlx + fish.ux * nly + fish.rx * nlz,
+          y: fish.fy * nlx + fish.uy * nly + fish.ry * nlz,
+          z: fish.fz * nlx + fish.uz * nly + fish.rz * nlz,
+        };
+      }
+
+      // Clownfish analytical body height & width profiles (u = 0 snout .. 1 tail base)
+      function bodyHeight(u) {
+        if (u <= 0 || u >= 1) return 0;
+        // Plump rounded snout, tall oval mid-body, tapering caudal peduncle
+        const front = Math.pow(Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5), 0.62);
+        const back = Math.pow(Math.max(0, 1 - u), 0.72);
+        return 0.34 * front * (0.36 + 0.92 * back);
+      }
+
+      function bodyWidth(u) {
+        if (u <= 0 || u >= 1) return 0;
+        const front = Math.pow(Math.sin(Math.min(1, u * 1.25) * Math.PI * 0.5), 0.65);
+        const back = Math.pow(Math.max(0, 1 - u), 0.95);
+        return 0.175 * front * (0.24 + 0.95 * back);
+      }
+
+      function renderClownfish() {
+        const L = fish.length;
+
+        // --------------------------------------------------------------------
+        // A. Parametric 3D Body Surface (u in [0, 1], theta in [0, 2*PI])
+        // --------------------------------------------------------------------
+        const uSteps = 56;
+        const tSteps = 34;
+
+        for (let iu = 1; iu < uSteps; iu++) {
+          const u = iu / uSteps;
+          const h = bodyHeight(u);
+          const w = bodyWidth(u);
+          if (h < 0.008) continue;
+
+          const lx = (0.45 - u) * L;
+          const spineZ = evalSpineBend(u);
+
+          for (let it = 0; it < tSteps; it++) {
+            const theta = (it / tSteps) * Math.PI * 2;
+            const sinT = Math.sin(theta); // Vertical (-1 belly, +1 dorsal)
+            const cosT = Math.cos(theta); // Lateral (-1 left, +1 right)
+
+            const ly = sinT * h;
+            const lz = spineZ + cosT * w;
+
+            // Local surface normal
+            const nlx = (u < 0.25 ? 0.45 : u > 0.75 ? -0.35 : 0);
+            const nly = sinT / Math.max(0.05, h);
+            const nlz = cosT / Math.max(0.05, w);
+            const nl = Math.hypot(nlx, nly, nlz) || 1;
+
+            const wp = localToWorld(lx, ly, lz);
+            const wn = normalToWorld(nlx / nl, nly / nl, nlz / nl);
+
+            const ndl = Math.max(0, wn.x * LIGHT_X + wn.y * LIGHT_Y + wn.z * LIGHT_Z);
+            const rim = Math.max(0, wn.x * RIM_X + wn.y * RIM_Y + wn.z * RIM_Z) * 0.35;
+            const lum = Math.min(1, 0.20 + ndl * 0.78 + rim);
+
+            // Authentic Clownfish Three White Vertical Bands + Thin Black Borders
+            // Band 1: Head bar behind eye (u ~ 0.21..0.30)
+            // Band 2: Wider mid-body saddle band with forward bulge (u ~ 0.48..0.60)
+            // Band 3: Tail-peduncle band (u ~ 0.82..0.89)
+            const midBulge = (1 - sinT * sinT) * 0.045;
+            const b1 = u > 0.21 && u < 0.30;
+            const b2 = u > (0.48 - midBulge) && u < (0.60 - midBulge * 0.35);
+            const b3 = u > 0.82 && u < 0.89;
+
+            const blk1 = (u >= 0.19 && u <= 0.21) || (u >= 0.30 && u <= 0.32);
+            const blk2 = (u >= (0.46 - midBulge) && u <= (0.48 - midBulge)) ||
+                         (u >= (0.60 - midBulge * 0.35) && u <= (0.62 - midBulge * 0.35));
+            const blk3 = (u >= 0.80 && u <= 0.82) || (u >= 0.89 && u <= 0.91);
+
+            let r, g, b;
+            let chCode;
+
+            if (b1 || b2 || b3) {
+              // Crisp white band
+              const s = 0.52 + lum * 0.52;
+              r = Math.min(255, Math.round(242 * s));
+              g = Math.min(255, Math.round(242 * s));
+              b = Math.min(255, Math.round(245 * s));
+              const idx = Math.min(SHADE_CODES.length - 1, Math.floor(lum * (SHADE_CODES.length - 1)));
+              chCode = SHADE_CODES[idx];
+            } else if (blk1 || blk2 || blk3) {
+              // Thin dark/black outline border
+              const s = 0.6 + lum * 0.5;
+              r = Math.round(22 * s);
+              g = Math.round(22 * s);
+              b = Math.round(28 * s);
+              chCode = 58; // ':'
+            } else {
+              // Vibrant warm orange -> deep orange-red -> bright sunlit face/belly highlights
+              const highlight = (u < 0.22 || sinT < -0.35) ? 0.35 : 0;
+              const baseR = 230 + lum * 25 + highlight * 15;
+              const baseG = 66 + lum * 84 + highlight * 28;
+              const baseB = 16 + lum * 26 + highlight * 14;
+              const s = 0.45 + lum * 0.65;
+              r = Math.min(255, Math.round(baseR * s));
+              g = Math.min(255, Math.round(baseG * s));
+              b = Math.min(255, Math.round(baseB * s));
+              const idx = Math.min(SHADE_CODES.length - 1, Math.floor(lum * (SHADE_CODES.length - 1)));
+              chCode = SHADE_CODES[idx];
+            }
+
+            plot3D(wp.x, wp.y, wp.z, chCode, r, g, b);
+          }
+        }
+
+        // --------------------------------------------------------------------
+        // B. Glossy 3D Eyes (Left & Right sides of head)
+        // --------------------------------------------------------------------
+        const eyeU = 0.135;
+        const eyeLx = (0.45 - eyeU) * L;
+        const eyeLy = 0.068;
+        const eyeLzBase = bodyWidth(eyeU) * 0.94;
+        const eyeSpineZ = evalSpineBend(eyeU);
+        const eyeRad = 0.044;
+
+        for (let side = -1; side <= 1; side += 2) {
+          const ecz = eyeSpineZ + side * eyeLzBase;
+          for (let a = 0; a < 10; a++) {
+            const ang = (a / 10) * Math.PI * 2;
+            for (let rr = 0; rr <= 2; rr++) {
+              const rFrac = rr / 2;
+              const ex = eyeLx + Math.cos(ang) * eyeRad * rFrac;
+              const ey = eyeLy + Math.sin(ang) * eyeRad * rFrac;
+              const ez = ecz + side * Math.sqrt(Math.max(0, 1 - rFrac * rFrac)) * eyeRad * 0.7;
+              const wp = localToWorld(ex, ey, ez);
+
+              if (rr === 0) {
+                // Bright white specular highlight
+                plot3D(wp.x, wp.y, wp.z, 42, 255, 255, 255); // '*'
+              } else if (rr === 1) {
+                // Glossy dark pupil
+                plot3D(wp.x, wp.y, wp.z, 64, 16, 18, 22); // '@'
+              } else {
+                // Warm golden iris rim
+                plot3D(wp.x, wp.y, wp.z, 111, 245, 175, 65); // 'o'
+              }
+            }
+          }
+        }
+
+        // --------------------------------------------------------------------
+        // C. 3D Caudal (Tail) Fin (u = 0.88 .. 1.26)
+        // --------------------------------------------------------------------
+        for (let iu = 0; iu <= 16; iu++) {
+          const f = iu / 16;
+          const u = 0.88 + f * 0.36;
+          const lx = (0.45 - u) * L;
+          const spineZ = evalSpineBend(u);
+          const halfH = 0.09 + f * 0.25;
+
+          for (let iv = -10; iv <= 10; iv++) {
+            const vf = iv / 10;
+            const ly = vf * halfH;
+            // Rounded fan trailing edge
+            if (f > Math.sqrt(Math.max(0, 1 - vf * vf * 0.72)) * 1.02) continue;
+
+            const isBlackTip = f > 0.82 || Math.abs(vf) > 0.88;
+            const wp = localToWorld(lx, ly, spineZ);
+            if (isBlackTip) {
+              plot3D(wp.x, wp.y, wp.z, 58, 24, 24, 30);
+            } else {
+              const ray = (iv & 1) ? 45 : 61; // '-' or '='
+              plot3D(wp.x, wp.y, wp.z, ray, 245, 118, 24);
+            }
+          }
+        }
+
+        // --------------------------------------------------------------------
+        // D. 3D Dorsal Fins (Front + Rear Rounded Lobes) & Anal/Pelvic Fins
+        // --------------------------------------------------------------------
+        for (let iu = 0; iu <= 24; iu++) {
+          const f = iu / 24;
+          const u = 0.26 + f * 0.56;
+          const lx = (0.45 - u) * L;
+          const spineZ = evalSpineBend(u);
+          const baseH = bodyHeight(u);
+
+          // Two-lobed dorsal silhouette
+          const lobe = Math.sin(f * Math.PI) * (1.0 - 0.32 * Math.exp(-Math.pow((f - 0.48) * 7, 2)));
+          const finH = lobe * 0.20;
+
+          for (let iv = 1; iv <= 6; iv++) {
+            const vf = iv / 6;
+            const ly = baseH + vf * finH;
+            const wp = localToWorld(lx, ly, spineZ);
+            if (vf > 0.80) {
+              plot3D(wp.x, wp.y, wp.z, 126, 22, 22, 28); // '~' black margin
+            } else {
+              plot3D(wp.x, wp.y, wp.z, 124, 248, 126, 26); // '|'
+            }
+          }
+        }
+
+        // Anal fin underneath rear belly
+        for (let iu = 0; iu <= 12; iu++) {
+          const f = iu / 12;
+          const u = 0.56 + f * 0.28;
+          const lx = (0.45 - u) * L;
+          const spineZ = evalSpineBend(u);
+          const baseH = bodyHeight(u);
+          const finH = Math.sin(f * Math.PI) * 0.14;
+
+          for (let iv = 1; iv <= 5; iv++) {
+            const vf = iv / 5;
+            const ly = -baseH - vf * finH;
+            const wp = localToWorld(lx, ly, spineZ);
+            if (vf > 0.78) {
+              plot3D(wp.x, wp.y, wp.z, 95, 22, 22, 28); // '_'
+            } else {
+              plot3D(wp.x, wp.y, wp.z, 47, 238, 108, 22); // '/'
+            }
+          }
+        }
+
+        // --------------------------------------------------------------------
+        // E. 3D Pectoral Fins (Left & Right Rowing Paddles)
+        // --------------------------------------------------------------------
+        const pecU = 0.32;
+        const pecBaseLx = (0.45 - pecU) * L;
+        const pecBaseLy = -0.05;
+        const pecBaseW = bodyWidth(pecU) * 0.88;
+        const pecSpineZ = evalSpineBend(pecU);
+
+        for (let side = -1; side <= 1; side += 2) {
+          // Out-of-phase rowing angle
+          const rowAng = Math.sin(fish.pecPhase + (side < 0 ? 0.5 : 0)) * 0.42;
+          const cosR = Math.cos(rowAng);
+          const sinR = Math.sin(rowAng);
+
+          for (let ir = 1; ir <= 9; ir++) {
+            const rf = ir / 9;
+            for (let ia = -5; ia <= 5; ia++) {
+              const af = ia / 5;
+              const paddleW = Math.sin(rf * Math.PI) * 0.13;
+              const plx = -rf * 0.24 * cosR - af * paddleW * 0.3;
+              const ply = af * paddleW - rf * 0.04;
+              const plz = side * (pecBaseW + rf * 0.20 * (0.75 + 0.35 * sinR));
+
+              const wp = localToWorld(pecBaseLx + plx, pecBaseLy + ply, pecSpineZ + plz);
+              const isEdge = rf > 0.82 || Math.abs(af) > 0.84;
+              if (isEdge) {
+                plot3D(wp.x, wp.y, wp.z, 46, 22, 22, 28); // '.'
+              } else {
+                plot3D(wp.x, wp.y, wp.z, 37, 250, 134, 34); // '%'
+              }
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // Canvas Rasterizer (Pure #000000 Background)
+      // ------------------------------------------------------------------------
+      function paintFrame() {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.font = `500 ${fontSize}px "JetBrains Mono", "Fira Code", Consolas, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const halfW = cellW * 0.5;
+        const halfH = cellH * 0.5;
+
+        for (let gy = 0; gy < rows; gy++) {
+          const py = gy * cellH + halfH;
+          const rowOff = gy * cols;
+          for (let gx = 0; gx < cols; gx++) {
+            const idx = rowOff + gx;
+            const code = charBuf[idx];
+            if (code === 0) continue;
+
+            ctx.fillStyle = `rgb(${rBuf[idx]},${gBuf[idx]},${bBuf[idx]})`;
+            ctx.fillText(String.fromCharCode(code), gx * cellW + halfW, py);
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // Main 60 FPS Loop
+      // ------------------------------------------------------------------------
+      let lastTs = 0;
+
+      function loop(ts) {
+        if (!lastTs) lastTs = ts;
+        const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+        lastTs = ts;
+
+        // FPS counter
+        state.fpsFrames++;
+        if (ts - state.lastFpsTime >= 400) {
+          state.fps = Math.round((state.fpsFrames * 1000) / (ts - state.lastFpsTime));
+          state.fpsFrames = 0;
+          state.lastFpsTime = ts;
+        }
+
+        if (!state.paused) {
+          state.time += dt * state.speeds[state.speedIdx];
+          if (state.autoOrbit && !pointer.dragging) {
+            cam.yaw += dt * 0.22;
+          }
+          updateFish(dt);
+          updateAnemone(dt);
+        }
+
+        // Decay hover current velocity
+        pointer.vx *= Math.exp(-7 * dt);
+        pointer.vy *= Math.exp(-7 * dt);
+
+        // Clear Z-buffer & Char buffer
+        zBuf.fill(1e9);
+        charBuf.fill(0);
+
+        updateCameraBasis();
+        renderAnemone();
+        renderClownfish();
+        paintFrame();
+
+        // Update minimalist top HUD
+        if (state.showHud) {
+          const hdgSign = fish.headingDeg >= 0 ? '+' : '';
+          hudEl.textContent = `tail ${fish.tailHz.toFixed(1)} Hz · spd ${fish.speed.toFixed(2)} · hdg ${hdgSign}${fish.headingDeg}° · ${state.fps} fps`;
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // ------------------------------------------------------------------------
+      // Interactivity: Drag to Orbit, Wheel to Zoom, Hover Water Current
+      // ------------------------------------------------------------------------
+      stage.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('#controls')) return;
+        pointer.dragging = true;
+        pointer.lastX = e.clientX;
+        pointer.lastY = e.clientY;
+        stage.classList.add('dragging');
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const nx = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 3.0;
+        const ny = (0.5 - (e.clientY - rect.top) / Math.max(1, rect.height)) * 2.4;
+
+        if (pointer.active) {
+          pointer.vx = (nx - pointer.worldX) * 10;
+          pointer.vy = (ny - pointer.worldY) * 10;
+        }
+        pointer.worldX = nx;
+        pointer.worldY = ny;
+        pointer.active = true;
+
+        if (pointer.dragging) {
+          const dx = e.clientX - pointer.lastX;
+          const dy = e.clientY - pointer.lastY;
+          pointer.lastX = e.clientX;
+          pointer.lastY = e.clientY;
+          cam.yaw -= dx * 0.0065;
+          cam.pitch = Math.max(-0.55, Math.min(0.85, cam.pitch + dy * 0.0055));
+        }
+      });
+
+      window.addEventListener('pointerup', () => {
+        pointer.dragging = false;
+        stage.classList.remove('dragging');
+      });
+
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        cam.dist = Math.max(2.1, Math.min(5.2, cam.dist + e.deltaY * 0.0022));
+      }, { passive: false });
+
+      // Minimalist Control Pill Buttons
+      btnPlay.addEventListener('click', () => {
+        state.paused = !state.paused;
+        btnPlay.textContent = state.paused ? 'Play' : 'Pause';
+        btnPlay.classList.toggle('active', state.paused);
+      });
+
+      btnOrbit.addEventListener('click', () => {
+        state.autoOrbit = !state.autoOrbit;
+        btnOrbit.classList.toggle('active', state.autoOrbit);
+      });
+
+      btnSpeed.addEventListener('click', () => {
+        state.speedIdx = (state.speedIdx + 1) % state.speeds.length;
+        btnSpeed.textContent = `${state.speeds[state.speedIdx].toFixed(1)}×`;
+      });
+
+      btnHud.addEventListener('click', () => {
+        state.showHud = !state.showHud;
+        hudEl.classList.toggle('hidden', !state.showHud);
+        btnHud.classList.toggle('active', !state.showHud);
+      });
+
+      window.addEventListener('resize', resize);
+
+      // Initialize & Launch Immediately
+      resize();
+      initAnemone();
+      updateFish(0.016);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
