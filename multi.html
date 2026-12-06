@@ -1,0 +1,1942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ASCII Coral Reef 3D — Z-Buffered Ecosystem</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #9aa4b2;
+      overflow: hidden;
+      font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #stage.dragging {
+      cursor: grabbing;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      touch-action: none;
+    }
+
+    /* Subtle top telemetry status */
+    #hud {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: rgba(155, 165, 180, 0.62);
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 15;
+      transition: opacity 0.25s ease;
+    }
+
+    /* Compact translucent dark floating control bar */
+    #controls {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 7px;
+      border-radius: 999px;
+      background: rgba(12, 14, 18, 0.80);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      z-index: 30;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    .ctrl-btn {
+      background: transparent;
+      border: none;
+      color: rgba(196, 204, 216, 0.88);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 6px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.09);
+      color: #ffffff;
+    }
+
+    .ctrl-btn.active {
+      color: #ff8c2e;
+      background: rgba(255, 140, 46, 0.15);
+    }
+
+    .ctrl-btn.feed-btn {
+      color: #5eead4;
+    }
+
+    .ctrl-btn.feed-btn:hover {
+      background: rgba(94, 234, 212, 0.14);
+      color: #99f6e4;
+    }
+
+    .ctrl-sep {
+      width: 1px;
+      height: 14px;
+      background: rgba(255, 255, 255, 0.10);
+      flex-shrink: 0;
+    }
+
+    /* Reef creature toggle drawer */
+    #reefDrawer {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: calc(max(12px, env(safe-area-inset-bottom)) + 48px);
+      width: 230px;
+      padding: 10px 12px;
+      border-radius: 16px;
+      background: rgba(10, 12, 16, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      z-index: 28;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px) scale(0.97);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    #reefDrawer.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    .drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: rgba(160, 170, 185, 0.65);
+      padding-bottom: 4px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 6px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 11px;
+      color: rgba(215, 222, 232, 0.90);
+      transition: background 0.15s ease;
+    }
+
+    .toggle-row:hover {
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .switch {
+      width: 28px;
+      height: 15px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      position: relative;
+      transition: background 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #cbd5e1;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .toggle-row.on .switch {
+      background: rgba(56, 189, 248, 0.45);
+    }
+
+    .toggle-row.on .switch::after {
+      transform: translateX(13px);
+      background: #7dd3fc;
+    }
+
+    /* Tiny corner restore button when UI is hidden */
+    #restoreUiBtn {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: rgba(16, 18, 24, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: rgba(180, 190, 205, 0.55);
+      font-family: inherit;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 35;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, background 0.2s ease, color 0.2s ease;
+    }
+
+    #restoreUiBtn:hover {
+      background: rgba(25, 28, 36, 0.85);
+      color: #ffffff;
+    }
+
+    body.ui-hidden #hud,
+    body.ui-hidden #controls,
+    body.ui-hidden #reefDrawer {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
+    body.ui-hidden #restoreUiBtn {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    @media (max-width: 640px) {
+      #hud {
+        font-size: 10px;
+      }
+      #controls {
+        right: 50%;
+        transform: translateX(50%);
+        gap: 2px;
+        padding: 4px 6px;
+        max-width: calc(100vw - 16px);
+      }
+      .ctrl-btn {
+        font-size: 10px;
+        padding: 7px 7px;
+      }
+      #reefDrawer {
+        right: 50%;
+        transform: translateX(50%) translateY(8px) scale(0.97);
+        width: min(250px, calc(100vw - 24px));
+      }
+      #reefDrawer.open {
+        transform: translateX(50%) translateY(0) scale(1);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="asciiCanvas"></canvas>
+    <div id="hud">reef 3d · 60 fps · drag to orbit · pinch/scroll to zoom</div>
+
+    <!-- Reef Creature Drawer -->
+    <div id="reefDrawer" role="region" aria-label="Reef Ecosystem Controls">
+      <div class="drawer-header">
+        <span>Reef Ecosystem</span>
+        <span id="creatureCount">7 active</span>
+      </div>
+      <div class="toggle-row on" data-creature="clownfish">
+        <span class="toggle-label"><span class="dot" style="background:#ff7a18"></span>Clownfish</span>
+        <span class="switch"></span>
+      </div>
+      <div class="toggle-row on" data-creature="blueTang">
+        <span class="toggle-label"><span class="dot" style="background:#2563eb"></span>Regal Blue Tang</span>
+        <span class="switch"></span>
+      </div>
+      <div class="toggle-row on" data-creature="moorishIdol">
+        <span class="toggle-label"><span class="dot" style="background:#facc15"></span>Moorish Idol</span>
+        <span class="switch"></span>
+      </div>
+      <div class="toggle-row on" data-creature="school">
+        <span class="toggle-label"><span class="dot" style="background:#22d3ee"></span>Reef School (6)</span>
+        <span class="switch"></span>
+      </div>
+      <div class="toggle-row on" data-creature="jellyfish">
+        <span class="toggle-label"><span class="dot" style="background:#e879f9"></span>Jellyfish (3)</span>
+        <span class="switch"></span>
+      </div>
+      <div class="toggle-row on" data-creature="manta">
+        <span class="toggle-label"><span class="dot" style="background:#38bdf8"></span>Manta Ray</span>
+        <span class="switch"></span>
+      </div>
+      <div class="toggle-row on" data-creature="anemone">
+        <span class="toggle-label"><span class="dot" style="background:#a78bfa"></span>Sea Anemone</span>
+        <span class="switch"></span>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Floating Control Bar -->
+    <div id="controls">
+      <button id="btnPlay" class="ctrl-btn" title="Play / Pause">Pause</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnOrbit" class="ctrl-btn" title="Toggle Auto-Orbit">Orbit</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnSpeed" class="ctrl-btn" title="Cycle Simulation Speed">1.0×</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnFeed" class="ctrl-btn feed-btn" title="Drop Food Pellets">+ Feed</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnReef" class="ctrl-btn" title="Toggle Reef Creatures">Reef</button>
+      <div class="ctrl-sep"></div>
+      <button id="btnHideUi" class="ctrl-btn" title="Hide UI">Hide</button>
+    </div>
+
+    <!-- Tiny Corner Restore Button -->
+    <button id="restoreUiBtn" title="Show Controls" aria-label="Show Controls">•••</button>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * TRUE 3D Z-BUFFERED ASCII CORAL REEF ECOSYSTEM
+     * ============================================================================
+     * - Full-viewport pure #000000 ASCII Canvas with per-cell Float32 Z-buffer
+     * - 7 distinct 3D volumetric creature systems + rising bubbles & plankton
+     * - Interactive sinking food pellets that nearby fish actively swim toward
+     * - Smooth 60 FPS typed-array rasterizer with iOS Safari & desktop support
+     */
+    (function () {
+      'use strict';
+
+      const stage = document.getElementById('stage');
+      const canvas = document.getElementById('asciiCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const hudEl = document.getElementById('hud');
+      const reefDrawer = document.getElementById('reefDrawer');
+      const creatureCountEl = document.getElementById('creatureCount');
+
+      const btnPlay = document.getElementById('btnPlay');
+      const btnOrbit = document.getElementById('btnOrbit');
+      const btnSpeed = document.getElementById('btnSpeed');
+      const btnFeed = document.getElementById('btnFeed');
+      const btnReef = document.getElementById('btnReef');
+      const btnHideUi = document.getElementById('btnHideUi');
+      const restoreUiBtn = document.getElementById('restoreUiBtn');
+
+      // ------------------------------------------------------------------------
+      // 1. Engine Framebuffer & Luminance Ramp
+      // ------------------------------------------------------------------------
+      const SHADE_RAMP = ' .:-=+*#%@';
+      const SHADE_CODES = new Uint16Array(SHADE_RAMP.length);
+      for (let i = 0; i < SHADE_RAMP.length; i++) {
+        SHADE_CODES[i] = SHADE_RAMP.charCodeAt(i);
+      }
+
+      let cols = 132;
+      let rows = 64;
+      let cellW = 10;
+      let cellH = 16;
+      let fontSize = 14;
+      let dpr = 1;
+
+      let zBuf = new Float32Array(0);
+      let charBuf = new Uint16Array(0);
+      let rBuf = new Uint8Array(0);
+      let gBuf = new Uint8Array(0);
+      let bBuf = new Uint8Array(0);
+
+      // ------------------------------------------------------------------------
+      // 2. Simulation State, Camera & Toggles
+      // ------------------------------------------------------------------------
+      const state = {
+        paused: false,
+        autoOrbit: false,
+        speedIdx: 1,
+        speeds: [0.5, 1.0, 1.5],
+        time: 0,
+        fps: 60,
+        fpsFrames: 0,
+        lastFpsTime: performance.now(),
+        drawerOpen: false,
+        visible: {
+          clownfish: true,
+          blueTang: true,
+          moorishIdol: true,
+          school: true,
+          jellyfish: true,
+          manta: true,
+          anemone: true,
+        },
+      };
+
+      const cam = {
+        yaw: 0.12,
+        pitch: 0.10,
+        dist: 4.55,
+        targetYaw: 0.12,
+        targetPitch: 0.10,
+        targetDist: 4.55,
+        targetX: 0,
+        targetY: 0.08,
+        targetZ: 0,
+        fovScale: 1.0,
+        cx: 0, cy: 0, cz: 0,
+        rx: 1, ry: 0, rz: 0,
+        ux: 0, uy: 1, uz: 0,
+        fx: 0, fy: 0, fz: -1,
+      };
+
+      // Directional 3D lights (normalized)
+      const LIGHT_X = -0.44, LIGHT_Y = 0.76, LIGHT_Z = 0.48;
+      const RIM_X = 0.65, RIM_Y = 0.30, RIM_Z = -0.70;
+      const CHAR_ASPECT = 0.56;
+
+      // Deterministic PRNG
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // ------------------------------------------------------------------------
+      // 3. Resize & Camera Projection
+      // ------------------------------------------------------------------------
+      function resize() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.max(320, Math.floor(vw * dpr));
+        canvas.height = Math.max(320, Math.floor(vh * dpr));
+
+        // Responsive character density for portrait iPhone vs wide desktop
+        const isPortrait = vh > vw;
+        if (vw < 520) {
+          cols = 74;
+        } else if (vw < 900) {
+          cols = isPortrait ? 88 : 112;
+        } else {
+          cols = Math.min(156, Math.floor(vw / 9.2));
+        }
+
+        cellW = canvas.width / cols;
+        cellH = cellW * 1.66;
+        rows = Math.max(36, Math.floor(canvas.height / cellH));
+        cellH = canvas.height / rows;
+        fontSize = Math.max(8, Math.floor(cellH * 0.90));
+
+        const total = cols * rows;
+        zBuf = new Float32Array(total);
+        charBuf = new Uint16Array(total);
+        rBuf = new Uint8Array(total);
+        gBuf = new Uint8Array(total);
+        bBuf = new Uint8Array(total);
+
+        // Scale FOV so the reef frames nicely in both portrait & landscape
+        cam.fovScale = Math.min(cols * 0.68, rows * 1.15) * (isPortrait ? 1.05 : 1.18);
+      }
+
+      function updateCamera(dt) {
+        if (state.autoOrbit && !touchState.dragging && !state.paused) {
+          cam.targetYaw += dt * 0.16;
+        }
+        const smooth = Math.min(1, dt * 10);
+        cam.yaw += (cam.targetYaw - cam.yaw) * smooth;
+        cam.pitch += (cam.targetPitch - cam.pitch) * smooth;
+        cam.dist += (cam.targetDist - cam.dist) * smooth;
+
+        const cosP = Math.cos(cam.pitch);
+        const sinP = Math.sin(cam.pitch);
+        const cosY = Math.cos(cam.yaw);
+        const sinY = Math.sin(cam.yaw);
+
+        cam.cx = cam.targetX + cam.dist * cosP * sinY;
+        cam.cy = cam.targetY + cam.dist * sinP;
+        cam.cz = cam.targetZ + cam.dist * cosP * cosY;
+
+        let fx = cam.targetX - cam.cx;
+        let fy = cam.targetY - cam.cy;
+        let fz = cam.targetZ - cam.cz;
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        cam.fx = fx / fl; cam.fy = fy / fl; cam.fz = fz / fl;
+
+        let rx = -cam.fz;
+        let rz = cam.fx;
+        const rl = Math.hypot(rx, rz) || 1;
+        cam.rx = rx / rl; cam.ry = 0; cam.rz = rz / rl;
+
+        cam.ux = -cam.rz * cam.fy;
+        cam.uy = cam.rz * cam.fx - cam.rx * cam.fz;
+        cam.uz = cam.rx * cam.fy;
+      }
+
+      // Fast 3D Z-buffered ASCII plotter
+      function plot3D(wx, wy, wz, chCode, r, g, b) {
+        const dx = wx - cam.cx;
+        const dy = wy - cam.cy;
+        const dz = wz - cam.cz;
+
+        const cz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+        if (cz <= 0.3) return;
+
+        const cx = dx * cam.rx + dy * cam.ry + dz * cam.rz;
+        const cy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
+
+        const invZ = cam.fovScale / cz;
+        const gx = Math.round(cols * 0.5 + cx * invZ);
+        const gy = Math.round(rows * 0.5 - cy * invZ * CHAR_ASPECT);
+
+        if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) return;
+
+        const idx = gy * cols + gx;
+        if (cz < zBuf[idx]) {
+          zBuf[idx] = cz;
+          charBuf[idx] = chCode;
+          rBuf[idx] = r;
+          gBuf[idx] = g;
+          bBuf[idx] = b;
+        }
+      }
+
+      function shadeChar(lum) {
+        const idx = Math.max(1, Math.min(SHADE_CODES.length - 1, Math.floor(lum * (SHADE_CODES.length - 1))));
+        return SHADE_CODES[idx];
+      }
+
+      // Helper to build a smooth 3D orthonormal frame from velocity + banking roll
+      function buildFishFrame(ent, dt, turnRate) {
+        const speed = Math.hypot(ent.vx, ent.vy, ent.vz) || 0.001;
+        const fx = ent.vx / speed;
+        const fy = ent.vy / speed;
+        const fz = ent.vz / speed;
+
+        ent.fx = fx; ent.fy = fy; ent.fz = fz;
+
+        let rx = -fz;
+        let rz = fx;
+        const rl = Math.hypot(rx, rz) || 1;
+        rx /= rl; rz /= rl;
+
+        let ux = -rz * fy;
+        let uy = rz * fx - rx * fz;
+        let uz = rx * fy;
+        const ul = Math.hypot(ux, uy, uz) || 1;
+        ux /= ul; uy /= ul; uz /= ul;
+
+        const targetRoll = Math.max(-0.55, Math.min(0.55, turnRate * 0.55));
+        ent.roll += (targetRoll - ent.roll) * Math.min(1, dt * 4.5);
+        const cR = Math.cos(ent.roll);
+        const sR = Math.sin(ent.roll);
+
+        ent.rx = rx * cR + ux * sR;
+        ent.ry = uy * sR;
+        ent.rz = rz * cR + uz * sR;
+
+        ent.ux = ux * cR - rx * sR;
+        ent.uy = uy * cR;
+        ent.uz = uz * cR - rz * sR;
+      }
+
+      // ------------------------------------------------------------------------
+      // 4. Interactive Sinking Food Pellets
+      // ------------------------------------------------------------------------
+      const foodPellets = [];
+
+      function dropFood() {
+        const count = 4;
+        for (let i = 0; i < count; i++) {
+          foodPellets.push({
+            x: (Math.random() - 0.5) * 1.9,
+            y: 1.55 + Math.random() * 0.35,
+            z: (Math.random() - 0.5) * 1.4,
+            vy: -0.22 - Math.random() * 0.12,
+            phase: Math.random() * Math.PI * 2,
+            life: 16,
+          });
+        }
+      }
+
+      function findNearestFood(x, y, z, maxRange) {
+        let best = null;
+        let bestD2 = maxRange * maxRange;
+        for (let i = 0; i < foodPellets.length; i++) {
+          const p = foodPellets[i];
+          const dx = p.x - x, dy = p.y - y, dz = p.z - z;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            best = p;
+          }
+        }
+        return best;
+      }
+
+      function eatFoodIfClose(x, y, z, radius) {
+        const r2 = radius * radius;
+        for (let i = foodPellets.length - 1; i >= 0; i--) {
+          const p = foodPellets[i];
+          const dx = p.x - x, dy = p.y - y, dz = p.z - z;
+          if (dx * dx + dy * dy + dz * dz < r2) {
+            foodPellets.splice(i, 1);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function updateFood(dt) {
+        for (let i = foodPellets.length - 1; i >= 0; i--) {
+          const p = foodPellets[i];
+          p.y += p.vy * dt;
+          p.x += Math.sin(state.time * 2.2 + p.phase) * 0.08 * dt;
+          p.z += Math.cos(state.time * 1.9 + p.phase) * 0.08 * dt;
+          p.life -= dt;
+          if (p.y < -1.15 || p.life <= 0) {
+            foodPellets.splice(i, 1);
+          }
+        }
+      }
+
+      function renderFood() {
+        for (let i = 0; i < foodPellets.length; i++) {
+          const p = foodPellets[i];
+          const ch = (i & 1) ? 42 : 111; // '*' or 'o'
+          plot3D(p.x, p.y, p.z, ch, 250, 215, 110);
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 5. Ambient Bubbles & Luminescent Plankton
+      // ------------------------------------------------------------------------
+      const bubbles = [];
+      const plankton = [];
+
+      function initAtmosphere() {
+        const rand = mulberry32(9012);
+        for (let i = 0; i < 24; i++) {
+          bubbles.push({
+            x: (rand() - 0.5) * 3.8,
+            y: -1.2 + rand() * 3.0,
+            z: (rand() - 0.5) * 3.0,
+            speed: 0.24 + rand() * 0.28,
+            phase: rand() * Math.PI * 2,
+            size: rand(),
+          });
+        }
+        for (let i = 0; i < 36; i++) {
+          plankton.push({
+            x: (rand() - 0.5) * 4.8,
+            y: -1.1 + rand() * 3.1,
+            z: (rand() - 0.5) * 4.0,
+            phase: rand() * Math.PI * 2,
+            tint: rand(),
+          });
+        }
+      }
+
+      function updateAtmosphere(dt) {
+        for (let i = 0; i < bubbles.length; i++) {
+          const b = bubbles[i];
+          b.y += b.speed * dt;
+          b.x += Math.sin(state.time * 2.1 + b.phase) * 0.08 * dt;
+          b.z += Math.cos(state.time * 1.7 + b.phase) * 0.08 * dt;
+          if (b.y > 1.95) {
+            b.y = -1.25;
+            b.x = (Math.random() - 0.5) * 3.2;
+            b.z = (Math.random() - 0.5) * 2.6;
+          }
+        }
+        for (let i = 0; i < plankton.length; i++) {
+          const p = plankton[i];
+          p.x += Math.sin(state.time * 0.45 + p.phase) * 0.04 * dt;
+          p.y += Math.cos(state.time * 0.35 + p.phase) * 0.03 * dt;
+        }
+      }
+
+      function renderAtmosphere() {
+        for (let i = 0; i < bubbles.length; i++) {
+          const b = bubbles[i];
+          const ch = b.size > 0.72 ? 79 : b.size > 0.35 ? 111 : 176; // 'O', 'o', '°'
+          plot3D(b.x, b.y, b.z, ch, 145, 220, 245);
+        }
+        for (let i = 0; i < plankton.length; i++) {
+          const p = plankton[i];
+          const glow = 0.45 + 0.55 * Math.sin(state.time * 2.2 + p.phase);
+          const ch = glow > 0.78 ? 43 : 46; // '+' or '.'
+          if (p.tint > 0.5) {
+            plot3D(p.x, p.y, p.z, ch, Math.round(60 * glow), Math.round(190 * glow), Math.round(215 * glow));
+          } else {
+            plot3D(p.x, p.y, p.z, ch, Math.round(150 * glow), Math.round(120 * glow), Math.round(220 * glow));
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 6. 3D SEA ANEMONE BED (48 Multi-Node Tubular Tentacles)
+      // ------------------------------------------------------------------------
+      const TENTACLE_COUNT = 48;
+      const TENTACLE_NODES = 13;
+      const tentacles = [];
+
+      function initAnemone() {
+        tentacles.length = 0;
+        const rand = mulberry32(4207);
+
+        for (let i = 0; i < TENTACLE_COUNT; i++) {
+          const ring = Math.sqrt((i + 0.5) / TENTACLE_COUNT);
+          const angle = i * 2.3999632 + (rand() - 0.5) * 0.25;
+
+          const rootX = Math.cos(angle) * ring * 1.45;
+          const rootZ = Math.sin(angle) * ring * 1.15;
+          const moundY = -1.08 - (rootX * rootX * 0.11 + rootZ * rootZ * 0.10) + (rand() - 0.5) * 0.05;
+
+          const totalLen = 0.78 + rand() * 0.48 - ring * 0.12;
+          const segLen = totalLen / (TENTACLE_NODES - 1);
+          const baseRadius = 0.048 + rand() * 0.018;
+
+          const flareX = rootX * 0.40 + (rand() - 0.5) * 0.20;
+          const flareZ = rootZ * 0.40 + (rand() - 0.5) * 0.20;
+
+          const nodes = [];
+          for (let n = 0; n < TENTACLE_NODES; n++) {
+            const t = n / (TENTACLE_NODES - 1);
+            const curve = t * t * 0.52;
+            const x = rootX + flareX * curve;
+            const y = moundY + t * totalLen * 0.94;
+            const z = rootZ + flareZ * curve;
+            nodes.push({ x, y, z, restX: x, restY: y, restZ: z, vx: 0, vy: 0, vz: 0 });
+          }
+
+          tentacles.push({
+            nodes,
+            segLen,
+            baseRadius,
+            phase: rand() * Math.PI * 2,
+            freq: 0.9 + rand() * 0.45,
+            hueShift: (rand() - 0.5) * 16,
+          });
+        }
+      }
+
+      // Collision spheres populated each frame by nearby swimming fish
+      const fishColliders = [];
+
+      function updateAnemone(dt) {
+        if (!state.visible.anemone) return;
+        const t = state.time;
+        const damp = Math.exp(-5.0 * dt);
+
+        for (let i = 0; i < TENTACLE_COUNT; i++) {
+          const tent = tentacles[i];
+          const nodes = tent.nodes;
+          nodes[0].x = nodes[0].restX;
+          nodes[0].y = nodes[0].restY;
+          nodes[0].z = nodes[0].restZ;
+
+          for (let n = 1; n < TENTACLE_NODES; n++) {
+            const node = nodes[n];
+            const frac = n / (TENTACLE_NODES - 1);
+
+            const wavePhase = t * 1.35 * tent.freq - frac * 2.4 + tent.phase;
+            const targetX = node.restX + Math.sin(wavePhase) * 0.15 * frac + Math.cos(t * 0.6 + tent.phase * 0.5) * 0.07 * frac;
+            const targetY = node.restY + Math.sin(wavePhase * 0.5) * 0.025 * frac;
+            const targetZ = node.restZ + Math.cos(wavePhase * 0.85) * 0.13 * frac;
+
+            const k = 11.0 * (1.2 - frac * 0.55);
+            node.vx = (node.vx + (targetX - node.x) * k * dt) * damp;
+            node.vy = (node.vy + (targetY - node.y) * k * dt) * damp;
+            node.vz = (node.vz + (targetZ - node.z) * k * dt) * damp;
+
+            node.x += node.vx * dt;
+            node.y += node.vy * dt;
+            node.z += node.vz * dt;
+
+            // 3D deflection around nearby swimming fish
+            for (let c = 0; c < fishColliders.length; c++) {
+              const col = fishColliders[c];
+              const dx = node.x - col.x;
+              const dy = node.y - col.y;
+              const dz = node.z - col.z;
+              const d2 = dx * dx + dy * dy + dz * dz;
+              const minR = col.r + tent.baseRadius;
+              if (d2 < minR * minR && d2 > 1e-6) {
+                const d = Math.sqrt(d2);
+                const push = (minR - d) / d;
+                node.x += dx * push * 0.82;
+                node.y += dy * push * 0.82;
+                node.z += dz * push * 0.82;
+                node.vx += col.vx * 0.12;
+                node.vy += col.vy * 0.12;
+                node.vz += col.vz * 0.12;
+              }
+            }
+          }
+
+          // Length constraint pass
+          for (let n = 1; n < TENTACLE_NODES; n++) {
+            const prev = nodes[n - 1];
+            const curr = nodes[n];
+            const dx = curr.x - prev.x;
+            const dy = curr.y - prev.y;
+            const dz = curr.z - prev.z;
+            const dist = Math.hypot(dx, dy, dz) || 1e-4;
+            const diff = (dist - tent.segLen) / dist;
+            curr.x -= dx * diff * 0.9;
+            curr.y -= dy * diff * 0.9;
+            curr.z -= dz * diff * 0.9;
+          }
+        }
+      }
+
+      function renderAnemone() {
+        if (!state.visible.anemone) return;
+        const ringSamples = 6;
+
+        for (let i = 0; i < TENTACLE_COUNT; i++) {
+          const tent = tentacles[i];
+          const nodes = tent.nodes;
+
+          for (let n = 0; n < TENTACLE_NODES - 1; n++) {
+            const p0 = nodes[n];
+            const p1 = nodes[n + 1];
+            const t0 = n / (TENTACLE_NODES - 1);
+            const t1 = (n + 1) / (TENTACLE_NODES - 1);
+
+            let tx = p1.x - p0.x, ty = p1.y - p0.y, tz = p1.z - p0.z;
+            const tl = Math.hypot(tx, ty, tz) || 1e-4;
+            tx /= tl; ty /= tl; tz /= tl;
+
+            let ax = Math.abs(ty) < 0.9 ? 0 : 1;
+            let ay = Math.abs(ty) < 0.9 ? 1 : 0;
+            let b1x = -tz * ay, b1y = tz * ax, b1z = tx * ay - ty * ax;
+            const b1l = Math.hypot(b1x, b1y, b1z) || 1;
+            b1x /= b1l; b1y /= b1l; b1z /= b1l;
+
+            const b2x = ty * b1z - tz * b1y;
+            const b2y = tz * b1x - tx * b1z;
+            const b2z = tx * b1y - ty * b1x;
+
+            const screenLean = tx * cam.rx + tz * cam.rz;
+            const dirChar = screenLean > 0.32 ? 47 : screenLean < -0.32 ? 92 : 124; // '/' '\' '|'
+
+            for (let s = 0; s < 2; s++) {
+              const st = s * 0.5;
+              const frac = t0 + (t1 - t0) * st;
+              const cx = p0.x + (p1.x - p0.x) * st;
+              const cy = p0.y + (p1.y - p0.y) * st;
+              const cz = p0.z + (p1.z - p0.z) * st;
+
+              let rad = tent.baseRadius * (1.0 - frac * 0.45);
+              if (frac > 0.84) {
+                rad += tent.baseRadius * 0.25 * Math.sin(((frac - 0.84) / 0.16) * Math.PI);
+              }
+
+              const tipBlend = Math.max(0, (frac - 0.65) / 0.35);
+              const baseR = 96 + frac * 70 + tipBlend * 62 + tent.hueShift * 0.5;
+              const baseG = 102 + frac * 62 - tipBlend * 15;
+              const baseB = 122 + frac * 76 + tipBlend * 42;
+
+              for (let k = 0; k < ringSamples; k++) {
+                const ang = (k / ringSamples) * Math.PI * 2;
+                const ca = Math.cos(ang), sa = Math.sin(ang);
+                const nx = b1x * ca + b2x * sa;
+                const ny = b1y * ca + b2y * sa;
+                const nz = b1z * ca + b2z * sa;
+
+                const ndl = Math.max(0, nx * LIGHT_X + ny * LIGHT_Y + nz * LIGHT_Z);
+                const rim = Math.max(0, nx * RIM_X + ny * RIM_Y + nz * RIM_Z) * 0.32;
+                const lum = Math.min(1, 0.22 + ndl * 0.72 + rim);
+
+                let chCode;
+                if (frac > 0.90) chCode = lum > 0.6 ? 64 : 111; // '@' 'o'
+                else if (lum > 0.74) chCode = 35; // '#'
+                else if (lum > 0.52) chCode = 73; // 'I'
+                else if (lum > 0.34) chCode = dirChar;
+                else chCode = 58; // ':'
+
+                const shade = 0.42 + lum * 0.68;
+                plot3D(
+                  cx + nx * rad, cy + ny * rad, cz + nz * rad,
+                  chCode,
+                  Math.min(255, Math.round(baseR * shade)),
+                  Math.min(255, Math.round(baseG * shade)),
+                  Math.min(255, Math.round(baseB * shade))
+                );
+              }
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 7. CREATURE 1: CLOWNFISH (Weaving in & out of Anemone)
+      // ------------------------------------------------------------------------
+      const clownfish = {
+        x: 0, y: -0.25, z: 0,
+        vx: 0.5, vy: 0, vz: 0.2,
+        fx: 1, fy: 0, fz: 0, rx: 0, ry: 0, rz: 1, ux: 0, uy: 1, uz: 0,
+        pathT: 0.4, tailPhase: 0, pecPhase: 0, turnBend: 0, roll: 0,
+        length: 0.96,
+      };
+
+      function updateClownfish(dt) {
+        if (!state.visible.clownfish) return;
+        clownfish.pathT += dt * 0.58;
+        const s = clownfish.pathT;
+
+        // Playful figure-8 target weaving down into the anemone tentacles
+        let tx = Math.sin(s) * 1.15 + Math.sin(s * 2.0 + 0.6) * 0.18;
+        let ty = -0.30 + Math.sin(s * 1.6 + 0.4) * 0.42;
+        let tz = Math.sin(s * 2.0) * 0.75 + Math.cos(s) * 0.25;
+
+        const food = findNearestFood(clownfish.x, clownfish.y, clownfish.z, 2.2);
+        if (food) {
+          tx = food.x; ty = food.y; tz = food.z;
+          eatFoodIfClose(clownfish.x, clownfish.y, clownfish.z, 0.28);
+        }
+
+        const dx = tx - clownfish.x, dy = ty - clownfish.y, dz = tz - clownfish.z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        const desiredSpeed = food ? 1.35 : 0.88;
+        const dvx = (dx / dist) * desiredSpeed;
+        const dvy = (dy / dist) * desiredSpeed;
+        const dvz = (dz / dist) * desiredSpeed;
+
+        const steer = Math.min(1, dt * 3.4);
+        const prevVx = clownfish.vx, prevVz = clownfish.vz;
+        clownfish.vx += (dvx - clownfish.vx) * steer;
+        clownfish.vy += (dvy - clownfish.vy) * steer;
+        clownfish.vz += (dvz - clownfish.vz) * steer;
+
+        clownfish.x += clownfish.vx * dt;
+        clownfish.y += clownfish.vy * dt;
+        clownfish.z += clownfish.vz * dt;
+
+        const turnCross = (prevVx * clownfish.vz - prevVz * clownfish.vx) * 2.8;
+        clownfish.turnBend += (Math.max(-0.4, Math.min(0.4, turnCross)) - clownfish.turnBend) * Math.min(1, dt * 5);
+        clownfish.tailPhase += dt * (7.5 + (food ? 3.5 : 0));
+        clownfish.pecPhase += dt * 6.8;
+
+        buildFishFrame(clownfish, dt, clownfish.turnBend);
+
+        // Register 3D collision sphere for anemone tentacles
+        fishColliders.push({ x: clownfish.x, y: clownfish.y, z: clownfish.z, vx: clownfish.vx, vy: clownfish.vy, vz: clownfish.vz, r: 0.30 });
+      }
+
+      function renderClownfish() {
+        if (!state.visible.clownfish) return;
+        const f = clownfish;
+        const L = f.length;
+
+        const spineZ = (u) => Math.sin(f.tailPhase - u * 4.5) * (0.015 + 0.12 * u * u) + f.turnBend * u * u * 0.35;
+        const bodyH = (u) => 0.24 * Math.pow(Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5), 0.62) * (0.36 + 0.92 * Math.pow(Math.max(0, 1 - u), 0.72));
+        const bodyW = (u) => 0.125 * Math.pow(Math.sin(Math.min(1, u * 1.25) * Math.PI * 0.5), 0.65) * (0.24 + 0.95 * Math.pow(Math.max(0, 1 - u), 0.95));
+
+        const toW = (lx, ly, lz) => ({
+          x: f.x + f.fx * lx + f.ux * ly + f.rx * lz,
+          y: f.y + f.fy * lx + f.uy * ly + f.ry * lz,
+          z: f.z + f.fz * lx + f.uz * ly + f.rz * lz,
+        });
+
+        // Body
+        for (let iu = 1; iu < 40; iu++) {
+          const u = iu / 40;
+          const h = bodyH(u), w = bodyW(u);
+          if (h < 0.008) continue;
+          const lx = (0.45 - u) * L;
+          const sz = spineZ(u);
+
+          for (let it = 0; it < 26; it++) {
+            const theta = (it / 26) * Math.PI * 2;
+            const sinT = Math.sin(theta), cosT = Math.cos(theta);
+            const wp = toW(lx, sinT * h, sz + cosT * w);
+
+            const nlx = u < 0.25 ? 0.45 : u > 0.75 ? -0.35 : 0;
+            const nly = sinT / Math.max(0.05, h), nlz = cosT / Math.max(0.05, w);
+            const nl = Math.hypot(nlx, nly, nlz) || 1;
+            const wnx = (f.fx * nlx + f.ux * nly + f.rx * nlz) / nl;
+            const wny = (f.fy * nlx + f.uy * nly + f.ry * nlz) / nl;
+            const wnz = (f.fz * nlx + f.uz * nly + f.rz * nlz) / nl;
+
+            const ndl = Math.max(0, wnx * LIGHT_X + wny * LIGHT_Y + wnz * LIGHT_Z);
+            const rim = Math.max(0, wnx * RIM_X + wny * RIM_Y + wnz * RIM_Z) * 0.35;
+            const lum = Math.min(1, 0.22 + ndl * 0.76 + rim);
+
+            const midBulge = (1 - sinT * sinT) * 0.045;
+            const isWhite = (u > 0.21 && u < 0.30) || (u > 0.48 - midBulge && u < 0.60 - midBulge * 0.35) || (u > 0.82 && u < 0.89);
+            const isBlack = (u >= 0.19 && u <= 0.21) || (u >= 0.30 && u <= 0.32) ||
+                            (u >= 0.46 - midBulge && u <= 0.48 - midBulge) || (u >= 0.60 - midBulge * 0.35 && u <= 0.62 - midBulge * 0.35) ||
+                            (u >= 0.80 && u <= 0.82) || (u >= 0.89 && u <= 0.91);
+
+            if (isWhite) {
+              const s = 0.55 + lum * 0.5;
+              plot3D(wp.x, wp.y, wp.z, shadeChar(lum), Math.min(255, Math.round(244 * s)), Math.min(255, Math.round(244 * s)), Math.min(255, Math.round(248 * s)));
+            } else if (isBlack) {
+              plot3D(wp.x, wp.y, wp.z, 58, 22, 22, 28);
+            } else {
+              const s = 0.48 + lum * 0.62;
+              plot3D(wp.x, wp.y, wp.z, shadeChar(lum), Math.min(255, Math.round((235 + lum * 20) * s)), Math.min(255, Math.round((72 + lum * 80) * s)), Math.min(255, Math.round((16 + lum * 25) * s)));
+            }
+          }
+        }
+
+        // Glossy Eyes
+        const eyeLx = (0.45 - 0.14) * L, eyeLy = 0.05, eyeW = bodyW(0.14) * 0.95, eyeSz = spineZ(0.14);
+        for (let side = -1; side <= 1; side += 2) {
+          const p = toW(eyeLx, eyeLy, eyeSz + side * eyeW);
+          plot3D(p.x, p.y, p.z, 64, 18, 20, 26);
+          const hi = toW(eyeLx + 0.02, eyeLy + 0.02, eyeSz + side * (eyeW + 0.02));
+          plot3D(hi.x, hi.y, hi.z, 42, 255, 255, 255);
+        }
+
+        // Caudal Fin
+        for (let iu = 0; iu <= 11; iu++) {
+          const rf = iu / 11;
+          const u = 0.88 + rf * 0.34;
+          const lx = (0.45 - u) * L, sz = spineZ(u);
+          const halfH = 0.06 + rf * 0.18;
+          for (let iv = -7; iv <= 7; iv++) {
+            const vf = iv / 7;
+            if (rf > Math.sqrt(Math.max(0, 1 - vf * vf * 0.7)) * 1.02) continue;
+            const wp = toW(lx, vf * halfH, sz);
+            if (rf > 0.82 || Math.abs(vf) > 0.88) plot3D(wp.x, wp.y, wp.z, 58, 22, 22, 28);
+            else plot3D(wp.x, wp.y, wp.z, (iv & 1) ? 45 : 61, 248, 120, 24);
+          }
+        }
+
+        // Dorsal & Pectoral Fins
+        for (let iu = 0; iu <= 16; iu++) {
+          const rf = iu / 16;
+          const u = 0.26 + rf * 0.56;
+          const lx = (0.45 - u) * L, sz = spineZ(u), bh = bodyH(u);
+          const fh = Math.sin(rf * Math.PI) * 0.14;
+          for (let iv = 1; iv <= 4; iv++) {
+            const vf = iv / 4;
+            const wp = toW(lx, bh + vf * fh, sz);
+            plot3D(wp.x, wp.y, wp.z, vf > 0.78 ? 126 : 124, vf > 0.78 ? 22 : 248, vf > 0.78 ? 22 : 128, vf > 0.78 ? 28 : 26);
+          }
+        }
+        for (let side = -1; side <= 1; side += 2) {
+          const row = Math.sin(f.pecPhase + (side < 0 ? 0.5 : 0)) * 0.4;
+          for (let ir = 1; ir <= 6; ir++) {
+            const rf = ir / 6;
+            for (let ia = -3; ia <= 3; ia++) {
+              const af = ia / 3;
+              const wp = toW((0.45 - 0.32) * L - rf * 0.16, -0.04 + af * Math.sin(rf * Math.PI) * 0.09, spineZ(0.32) + side * (bodyW(0.32) + rf * 0.15 * (0.8 + 0.3 * Math.sin(row))));
+              plot3D(wp.x, wp.y, wp.z, rf > 0.82 ? 46 : 37, rf > 0.82 ? 22 : 250, rf > 0.82 ? 22 : 134, rf > 0.82 ? 28 : 32);
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 8. CREATURE 2: REGAL BLUE TANG (Royal Blue + Black Palette + Yellow Tail)
+      // ------------------------------------------------------------------------
+      const blueTang = {
+        x: 1.2, y: 0.25, z: -0.6,
+        vx: -0.6, vy: 0, vz: 0.4,
+        fx: -1, fy: 0, fz: 0, rx: 0, ry: 0, rz: -1, ux: 0, uy: 1, uz: 0,
+        pathT: 1.8, tailPhase: 0, turnBend: 0, roll: 0,
+        length: 1.05,
+      };
+
+      function updateBlueTang(dt) {
+        if (!state.visible.blueTang) return;
+        blueTang.pathT += dt * 0.46;
+        const s = blueTang.pathT;
+
+        let tx = Math.cos(s) * 1.75;
+        let ty = 0.22 + Math.sin(s * 1.4) * 0.42;
+        let tz = Math.sin(s) * 1.25 + Math.cos(s * 2.0) * 0.25;
+
+        const food = findNearestFood(blueTang.x, blueTang.y, blueTang.z, 2.5);
+        if (food) {
+          tx = food.x; ty = food.y; tz = food.z;
+          eatFoodIfClose(blueTang.x, blueTang.y, blueTang.z, 0.30);
+        }
+
+        const dx = tx - blueTang.x, dy = ty - blueTang.y, dz = tz - blueTang.z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        const spd = food ? 1.45 : 1.02;
+        const steer = Math.min(1, dt * 3.0);
+        const prevVx = blueTang.vx, prevVz = blueTang.vz;
+        blueTang.vx += ((dx / dist) * spd - blueTang.vx) * steer;
+        blueTang.vy += ((dy / dist) * spd - blueTang.vy) * steer;
+        blueTang.vz += ((dz / dist) * spd - blueTang.vz) * steer;
+
+        blueTang.x += blueTang.vx * dt;
+        blueTang.y += blueTang.vy * dt;
+        blueTang.z += blueTang.vz * dt;
+
+        const turnCross = (prevVx * blueTang.vz - prevVz * blueTang.vx) * 2.5;
+        blueTang.turnBend += (Math.max(-0.35, Math.min(0.35, turnCross)) - blueTang.turnBend) * Math.min(1, dt * 4.5);
+        blueTang.tailPhase += dt * 8.2;
+
+        buildFishFrame(blueTang, dt, blueTang.turnBend);
+        fishColliders.push({ x: blueTang.x, y: blueTang.y, z: blueTang.z, vx: blueTang.vx, vy: blueTang.vy, vz: blueTang.vz, r: 0.30 });
+      }
+
+      function renderBlueTang() {
+        if (!state.visible.blueTang) return;
+        const f = blueTang;
+        const L = f.length;
+
+        const spineZ = (u) => Math.sin(f.tailPhase - u * 4.4) * (0.01 + 0.11 * u * u) + f.turnBend * u * u * 0.32;
+        const bodyH = (u) => 0.27 * Math.sin(Math.pow(u, 0.72) * Math.PI);
+        const bodyW = (u) => 0.085 * Math.sin(Math.pow(u, 0.78) * Math.PI);
+
+        const toW = (lx, ly, lz) => ({
+          x: f.x + f.fx * lx + f.ux * ly + f.rx * lz,
+          y: f.y + f.fy * lx + f.uy * ly + f.ry * lz,
+          z: f.z + f.fz * lx + f.uz * ly + f.rz * lz,
+        });
+
+        for (let iu = 1; iu < 40; iu++) {
+          const u = iu / 40;
+          const h = bodyH(u), w = bodyW(u);
+          if (h < 0.008) continue;
+          const lx = (0.45 - u) * L, sz = spineZ(u);
+
+          for (let it = 0; it < 24; it++) {
+            const theta = (it / 24) * Math.PI * 2;
+            const sinT = Math.sin(theta), cosT = Math.cos(theta);
+            const wp = toW(lx, sinT * h, sz + cosT * w);
+
+            const nly = sinT / Math.max(0.05, h), nlz = cosT / Math.max(0.05, w);
+            const nl = Math.hypot(nly, nlz) || 1;
+            const wnx = (f.ux * nly + f.rx * nlz) / nl;
+            const wny = (f.uy * nly + f.ry * nlz) / nl;
+            const wnz = (f.uz * nly + f.rz * nlz) / nl;
+
+            const ndl = Math.max(0, wnx * LIGHT_X + wny * LIGHT_Y + wnz * LIGHT_Z);
+            const rim = Math.max(0, wnx * RIM_X + wny * RIM_Y + wnz * RIM_Z) * 0.38;
+            const lum = Math.min(1, 0.24 + ndl * 0.74 + rim);
+
+            // Iconic Regal Tang black palette marking (upper-mid oval + stripe to tail)
+            const inPalette = (u > 0.20 && u < 0.85 && sinT > 0.12 && !(u > 0.35 && u < 0.62 && sinT < 0.58 && sinT > 0.18));
+            const inTailYellow = u > 0.86 && Math.abs(sinT) < 0.65;
+
+            if (inTailYellow) {
+              const s = 0.55 + lum * 0.5;
+              plot3D(wp.x, wp.y, wp.z, shadeChar(lum), Math.min(255, Math.round(255 * s)), Math.min(255, Math.round(225 * s)), Math.round(28 * s));
+            } else if (inPalette) {
+              plot3D(wp.x, wp.y, wp.z, 58, 18, 22, 34);
+            } else {
+              // Deep electric royal blue
+              const s = 0.45 + lum * 0.68;
+              plot3D(wp.x, wp.y, wp.z, shadeChar(lum), Math.min(255, Math.round(24 * s)), Math.min(255, Math.round(108 * s)), Math.min(255, Math.round(250 * s)));
+            }
+          }
+        }
+
+        // Eye
+        const eyeP = toW((0.45 - 0.16) * L, 0.05, spineZ(0.16) + bodyW(0.16) * 0.95);
+        plot3D(eyeP.x, eyeP.y, eyeP.z, 64, 240, 245, 255);
+        const eyeP2 = toW((0.45 - 0.16) * L, 0.05, spineZ(0.16) - bodyW(0.16) * 0.95);
+        plot3D(eyeP2.x, eyeP2.y, eyeP2.z, 64, 240, 245, 255);
+
+        // Bright Yellow Triangular Tail Fin
+        for (let iu = 0; iu <= 11; iu++) {
+          const rf = iu / 11;
+          const u = 0.88 + rf * 0.30;
+          const lx = (0.45 - u) * L, sz = spineZ(u);
+          const halfH = 0.05 + rf * 0.21;
+          for (let iv = -7; iv <= 7; iv++) {
+            const vf = iv / 7;
+            const wp = toW(lx, vf * halfH, sz);
+            const isEdge = Math.abs(vf) > 0.82;
+            plot3D(wp.x, wp.y, wp.z, isEdge ? 45 : 35, isEdge ? 22 : 255, isEdge ? 24 : 225, isEdge ? 32 : 35);
+          }
+        }
+
+        // Yellow-tipped Pectorals
+        for (let side = -1; side <= 1; side += 2) {
+          for (let ir = 1; ir <= 5; ir++) {
+            const rf = ir / 5;
+            const wp = toW((0.45 - 0.34) * L - rf * 0.14, -0.05, spineZ(0.34) + side * (bodyW(0.34) + rf * 0.14));
+            plot3D(wp.x, wp.y, wp.z, 37, rf > 0.55 ? 255 : 30, rf > 0.55 ? 225 : 110, rf > 0.55 ? 40 : 245);
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 9. CREATURE 3: MOORISH IDOL (Tall Disc + Bold Stripes + Long Dorsal Streamer)
+      // ------------------------------------------------------------------------
+      const moorishIdol = {
+        x: -1.3, y: 0.45, z: 0.5,
+        vx: 0.5, vy: 0, vz: -0.3,
+        fx: 1, fy: 0, fz: 0, rx: 0, ry: 0, rz: 1, ux: 0, uy: 1, uz: 0,
+        pathT: 3.1, tailPhase: 0, turnBend: 0, roll: 0,
+        length: 0.86,
+        streamer: [],
+      };
+
+      function initMoorishStreamer() {
+        moorishIdol.streamer = [];
+        for (let i = 0; i < 16; i++) {
+          moorishIdol.streamer.push({ x: moorishIdol.x - i * 0.08, y: moorishIdol.y + 0.3, z: moorishIdol.z });
+        }
+      }
+
+      function updateMoorishIdol(dt) {
+        if (!state.visible.moorishIdol) return;
+        moorishIdol.pathT += dt * 0.38;
+        const s = moorishIdol.pathT;
+
+        let tx = Math.sin(s * 0.9) * 1.65;
+        let ty = 0.42 + Math.cos(s * 1.2) * 0.35;
+        let tz = Math.cos(s * 0.9) * 1.15;
+
+        const food = findNearestFood(moorishIdol.x, moorishIdol.y, moorishIdol.z, 2.4);
+        if (food) {
+          tx = food.x; ty = food.y; tz = food.z;
+          eatFoodIfClose(moorishIdol.x, moorishIdol.y, moorishIdol.z, 0.30);
+        }
+
+        const dx = tx - moorishIdol.x, dy = ty - moorishIdol.y, dz = tz - moorishIdol.z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        const spd = food ? 1.25 : 0.78;
+        const steer = Math.min(1, dt * 2.6);
+        const prevVx = moorishIdol.vx, prevVz = moorishIdol.vz;
+        moorishIdol.vx += ((dx / dist) * spd - moorishIdol.vx) * steer;
+        moorishIdol.vy += ((dy / dist) * spd - moorishIdol.vy) * steer;
+        moorishIdol.vz += ((dz / dist) * spd - moorishIdol.vz) * steer;
+
+        moorishIdol.x += moorishIdol.vx * dt;
+        moorishIdol.y += moorishIdol.vy * dt;
+        moorishIdol.z += moorishIdol.vz * dt;
+
+        const turnCross = (prevVx * moorishIdol.vz - prevVz * moorishIdol.vx) * 2.2;
+        moorishIdol.turnBend += (Math.max(-0.3, Math.min(0.3, turnCross)) - moorishIdol.turnBend) * Math.min(1, dt * 4);
+        moorishIdol.tailPhase += dt * 6.5;
+
+        buildFishFrame(moorishIdol, dt, moorishIdol.turnBend);
+
+        // Update trailing dorsal streamer filament (16-node chain)
+        const st = moorishIdol.streamer;
+        st[0].x = moorishIdol.x + moorishIdol.ux * 0.38 + moorishIdol.fx * 0.04;
+        st[0].y = moorishIdol.y + moorishIdol.uy * 0.38 + moorishIdol.fy * 0.04;
+        st[0].z = moorishIdol.z + moorishIdol.uz * 0.38 + moorishIdol.fz * 0.04;
+
+        const segLen = 0.085;
+        for (let i = 1; i < st.length; i++) {
+          const prev = st[i - 1];
+          const curr = st[i];
+          // Gentle ribbon wave
+          curr.y += Math.sin(state.time * 3.5 - i * 0.45) * 0.004;
+          const sx = curr.x - prev.x, sy = curr.y - prev.y, sz = curr.z - prev.z;
+          const sl = Math.hypot(sx, sy, sz) || 1e-4;
+          curr.x = prev.x + (sx / sl) * segLen;
+          curr.y = prev.y + (sy / sl) * segLen;
+          curr.z = prev.z + (sz / sl) * segLen;
+        }
+      }
+
+      function renderMoorishIdol() {
+        if (!state.visible.moorishIdol) return;
+        const f = moorishIdol;
+        const L = f.length;
+
+        const spineZ = (u) => Math.sin(f.tailPhase - u * 4.0) * (0.01 + 0.08 * u * u);
+        // Tall, laterally-compressed disc with elongated protruding snout (u < 0.22)
+        const bodyH = (u) => {
+          if (u < 0.22) return 0.04 + (u / 0.22) * 0.16;
+          return 0.38 * Math.sin(((u - 0.14) / 0.86) * Math.PI);
+        };
+        const bodyW = (u) => 0.055 * Math.sin(u * Math.PI);
+
+        const toW = (lx, ly, lz) => ({
+          x: f.x + f.fx * lx + f.ux * ly + f.rx * lz,
+          y: f.y + f.fy * lx + f.uy * ly + f.ry * lz,
+          z: f.z + f.fz * lx + f.uz * ly + f.rz * lz,
+        });
+
+        for (let iu = 1; iu < 38; iu++) {
+          const u = iu / 38;
+          const h = bodyH(u), w = bodyW(u);
+          if (h < 0.008) continue;
+          const lx = (0.48 - u) * L, sz = spineZ(u);
+
+          for (let it = 0; it < 24; it++) {
+            const theta = (it / 24) * Math.PI * 2;
+            const sinT = Math.sin(theta), cosT = Math.cos(theta);
+            const wp = toW(lx, sinT * h, sz + cosT * w);
+
+            const nly = sinT / Math.max(0.05, h), nlz = cosT / Math.max(0.03, w);
+            const nl = Math.hypot(nly, nlz) || 1;
+            const wnx = (f.ux * nly + f.rx * nlz) / nl;
+            const wny = (f.uy * nly + f.ry * nlz) / nl;
+            const wnz = (f.uz * nly + f.rz * nlz) / nl;
+
+            const ndl = Math.max(0, wnx * LIGHT_X + wny * LIGHT_Y + wnz * LIGHT_Z);
+            const lum = Math.min(1, 0.25 + ndl * 0.75);
+
+            // Bold vertical Moorish Idol bands: orange snout tip, black head bar, white/yellow mid, black rear bar
+            let r, g, b;
+            if (u < 0.14) {
+              r = 250; g = 145; b = 30; // Orange snout saddle
+            } else if (u < 0.38) {
+              r = 22; g = 24; b = 30;   // Bold black bar 1
+            } else if (u < 0.64) {
+              // White upper transitioning to golden-yellow lower
+              const yel = Math.max(0, -sinT * 0.7 + 0.35);
+              r = 248; g = Math.round(248 - yel * 30); b = Math.round(245 - yel * 185);
+            } else if (u < 0.86) {
+              r = 22; g = 24; b = 30;   // Bold black bar 2
+            } else {
+              r = 242; g = 244; b = 248; // White tail base
+            }
+
+            const s = (r < 40) ? 1.0 : (0.55 + lum * 0.5);
+            plot3D(wp.x, wp.y, wp.z, r < 40 ? 58 : shadeChar(lum), Math.min(255, Math.round(r * s)), Math.min(255, Math.round(g * s)), Math.min(255, Math.round(b * s)));
+          }
+        }
+
+        // Black Crescent Tail
+        for (let iu = 0; iu <= 8; iu++) {
+          const rf = iu / 8;
+          const lx = (0.48 - (0.90 + rf * 0.25)) * L;
+          const halfH = 0.05 + rf * 0.16;
+          for (let iv = -5; iv <= 5; iv++) {
+            const wp = toW(lx, (iv / 5) * halfH, spineZ(0.95));
+            plot3D(wp.x, wp.y, wp.z, 58, 28, 30, 38);
+          }
+        }
+
+        // Long Trailing White Dorsal Streamer Filament
+        const st = f.streamer;
+        for (let i = 0; i < st.length - 1; i++) {
+          const p0 = st[i], p1 = st[i + 1];
+          const ch = i < 4 ? 61 : i < 10 ? 126 : 45; // '=' '~' '-'
+          plot3D(p0.x, p0.y, p0.z, ch, 248, 250, 255);
+          plot3D((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, (p0.z + p1.z) * 0.5, ch, 232, 238, 248);
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 10. CREATURE 4: SHIMMERING REEF SCHOOL (6 Electric-Cyan & Coral-Gold Fish)
+      // ------------------------------------------------------------------------
+      const schoolFish = [];
+      let schoolT = 0;
+
+      function initSchool() {
+        schoolFish.length = 0;
+        const rand = mulberry32(7711);
+        for (let i = 0; i < 6; i++) {
+          schoolFish.push({
+            x: (rand() - 0.5) * 1.5,
+            y: 0.3 + (rand() - 0.5) * 0.6,
+            z: (rand() - 0.5) * 1.2,
+            vx: 0.7, vy: 0, vz: 0.2,
+            fx: 1, fy: 0, fz: 0, rx: 0, ry: 0, rz: 1, ux: 0, uy: 1, uz: 0,
+            roll: 0,
+            offX: (rand() - 0.5) * 0.65,
+            offY: (rand() - 0.5) * 0.42,
+            offZ: (rand() - 0.5) * 0.65,
+            phase: rand() * Math.PI * 2,
+            isCyan: i % 2 === 0,
+          });
+        }
+      }
+
+      function updateSchool(dt) {
+        if (!state.visible.school) return;
+        schoolT += dt * 0.62;
+        // Cohesive fluid 3D schooling leader path
+        const lx = Math.sin(schoolT * 1.1) * 1.85;
+        const ly = 0.28 + Math.sin(schoolT * 1.7 + 1.0) * 0.48;
+        const lz = Math.cos(schoolT * 0.85) * 1.35;
+
+        for (let i = 0; i < schoolFish.length; i++) {
+          const sf = schoolFish[i];
+          let tx = lx + sf.offX + Math.sin(state.time * 1.8 + sf.phase) * 0.14;
+          let ty = ly + sf.offY + Math.cos(state.time * 1.5 + sf.phase) * 0.10;
+          let tz = lz + sf.offZ;
+
+          const food = findNearestFood(sf.x, sf.y, sf.z, 2.0);
+          if (food) {
+            tx = food.x; ty = food.y; tz = food.z;
+            eatFoodIfClose(sf.x, sf.y, sf.z, 0.22);
+          }
+
+          // Separation from schoolmates
+          let sepX = 0, sepY = 0, sepZ = 0;
+          for (let j = 0; j < schoolFish.length; j++) {
+            if (i === j) continue;
+            const o = schoolFish[j];
+            const dx = sf.x - o.x, dy = sf.y - o.y, dz = sf.z - o.z;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < 0.08 && d2 > 1e-5) {
+              const d = Math.sqrt(d2);
+              sepX += (dx / d) * 0.6;
+              sepY += (dy / d) * 0.6;
+              sepZ += (dz / d) * 0.6;
+            }
+          }
+
+          const dx = tx - sf.x + sepX, dy = ty - sf.y + sepY, dz = tz - sf.z + sepZ;
+          const dist = Math.hypot(dx, dy, dz) || 1;
+          const spd = food ? 1.55 : 1.15;
+          const steer = Math.min(1, dt * 4.2);
+
+          sf.vx += ((dx / dist) * spd - sf.vx) * steer;
+          sf.vy += ((dy / dist) * spd - sf.vy) * steer;
+          sf.vz += ((dz / dist) * spd - sf.vz) * steer;
+
+          sf.x += sf.vx * dt;
+          sf.y += sf.vy * dt;
+          sf.z += sf.vz * dt;
+
+          buildFishFrame(sf, dt, 0);
+        }
+      }
+
+      function renderSchool() {
+        if (!state.visible.school) return;
+        for (let i = 0; i < schoolFish.length; i++) {
+          const sf = schoolFish[i];
+          const L = 0.34;
+          const shimmer = 0.72 + 0.28 * Math.sin(state.time * 6.0 + sf.phase);
+
+          const rBase = sf.isCyan ? 34 : 255;
+          const gBase = sf.isCyan ? 225 : 178;
+          const bBase = sf.isCyan ? 245 : 64;
+
+          for (let iu = 0; iu <= 8; iu++) {
+            const u = iu / 8;
+            const lx = (0.45 - u) * L;
+            const wag = Math.sin(state.time * 13 + sf.phase - u * 4.5) * 0.045 * u * u;
+            const h = 0.075 * Math.sin(u * Math.PI);
+            const ch = u > 0.78 ? 60 : u < 0.25 ? 64 : 35; // '<' '@' '#'
+
+            for (let iy = -1; iy <= 1; iy++) {
+              const ly = iy * h;
+              const wx = sf.x + sf.fx * lx + sf.ux * ly + sf.rx * wag;
+              const wy = sf.y + sf.fy * lx + sf.uy * ly + sf.ry * wag;
+              const wz = sf.z + sf.fz * lx + sf.uz * ly + sf.rz * wag;
+              const s = (iy === 0 ? 1.0 : 0.75) * shimmer;
+              plot3D(wx, wy, wz, ch, Math.min(255, Math.round(rBase * s)), Math.min(255, Math.round(gBase * s)), Math.min(255, Math.round(bBase * s)));
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 11. CREATURE 5: BIOLUMINESCENT JELLYFISH (3 Translucent Pulsing Bells + Physics Tentacles)
+      // ------------------------------------------------------------------------
+      const jellies = [];
+
+      function initJellyfish() {
+        jellies.length = 0;
+        const configs = [
+          { x: -1.35, y: 0.55, z: -0.55, r: 0.29, color: [56, 238, 255], phase: 0.0 },   // Electric Cyan
+          { x: 1.42,  y: 0.72, z: 0.35,  r: 0.26, color: [216, 110, 255], phase: 2.1 },  // Magenta-Violet
+          { x: 0.15,  y: 0.95, z: -1.10, r: 0.23, color: [255, 130, 195], phase: 4.2 },  // Soft Rose-Pink
+        ];
+
+        for (let i = 0; i < configs.length; i++) {
+          const cfg = configs[i];
+          const tChains = [];
+          const tCount = 7;
+          const nodesPerT = 10;
+
+          for (let k = 0; k < tCount; k++) {
+            const ang = (k / tCount) * Math.PI * 2;
+            const ringR = (k < 3) ? cfg.r * 0.28 : cfg.r * 0.72; // 3 inner oral arms + 4 outer tentacles
+            const nodes = [];
+            for (let n = 0; n < nodesPerT; n++) {
+              nodes.push({
+                x: cfg.x + Math.cos(ang) * ringR,
+                y: cfg.y - n * 0.09,
+                z: cfg.z + Math.sin(ang) * ringR,
+              });
+            }
+            tChains.push({ ang, ringR, isOral: k < 3, nodes, segLen: k < 3 ? 0.085 : 0.115 });
+          }
+
+          jellies.push({
+            x: cfg.x, y: cfg.y, z: cfg.z,
+            baseX: cfg.x, baseZ: cfg.z,
+            vy: 0,
+            r: cfg.r,
+            color: cfg.color,
+            phase: cfg.phase,
+            pulse: 0,
+            tChains,
+          });
+        }
+      }
+
+      function updateJellyfish(dt) {
+        if (!state.visible.jellyfish) return;
+        for (let i = 0; i < jellies.length; i++) {
+          const j = jellies[i];
+          j.phase += dt * 1.55;
+
+          // Rhythmic bell contraction propulsion: sharp contract -> upward thrust, slow relax -> gentle drift
+          const rawSin = Math.sin(j.phase);
+          j.pulse = rawSin > 0 ? Math.pow(rawSin, 0.7) : rawSin * 0.45;
+          const thrust = Math.max(0, Math.cos(j.phase)) * 0.55;
+          j.vy += (thrust - 0.18) * dt;
+          j.vy *= Math.exp(-1.8 * dt);
+
+          j.y += j.vy * dt;
+          j.x = j.baseX + Math.sin(state.time * 0.35 + i * 2.0) * 0.45;
+          j.z = j.baseZ + Math.cos(state.time * 0.28 + i * 1.7) * 0.40;
+
+          // Keep gracefully within upper/mid reef bounds
+          if (j.y > 1.38) { j.y = 1.38; j.vy *= -0.2; }
+          if (j.y < 0.05) { j.y = 0.05; j.vy += 0.25 * dt; }
+
+          // Update trailing 3D tentacles & frilly oral arms
+          const bellRadScale = 1.0 - j.pulse * 0.18;
+          for (let k = 0; k < j.tChains.length; k++) {
+            const ch = j.tChains[k];
+            const nodes = ch.nodes;
+            nodes[0].x = j.x + Math.cos(ch.ang) * ch.ringR * bellRadScale;
+            nodes[0].y = j.y - j.r * 0.15;
+            nodes[0].z = j.z + Math.sin(ch.ang) * ch.ringR * bellRadScale;
+
+            for (let n = 1; n < nodes.length; n++) {
+              const prev = nodes[n - 1];
+              const curr = nodes[n];
+              // Drift downward with sinusoidal water sway
+              curr.y -= 0.16 * dt;
+              curr.x += Math.sin(state.time * 2.0 - n * 0.45 + ch.ang) * 0.08 * dt;
+              curr.z += Math.cos(state.time * 1.7 - n * 0.45 + ch.ang) * 0.08 * dt;
+
+              const dx = curr.x - prev.x, dy = curr.y - prev.y, dz = curr.z - prev.z;
+              const dist = Math.hypot(dx, dy, dz) || 1e-4;
+              curr.x = prev.x + (dx / dist) * ch.segLen;
+              curr.y = prev.y + (dy / dist) * ch.segLen;
+              curr.z = prev.z + (dz / dist) * ch.segLen;
+            }
+          }
+        }
+      }
+
+      function renderJellyfish() {
+        if (!state.visible.jellyfish) return;
+        for (let i = 0; i < jellies.length; i++) {
+          const j = jellies[i];
+          const [cr, cg, cb] = j.color;
+          const radScale = 1.0 - j.pulse * 0.20;
+          const hScale = 1.0 + j.pulse * 0.18;
+
+          // Translucent Rim-Lit 3D Dome Bell
+          for (let ip = 0; ip <= 12; ip++) {
+            const phi = (ip / 12) * Math.PI * 0.58; // Dome from top to flared rim
+            const sinP = Math.sin(phi), cosP = Math.cos(phi);
+            const ringR = j.r * sinP * radScale * (ip > 9 ? 1.06 : 1.0);
+            const ly = j.r * cosP * hScale;
+
+            const segs = Math.max(8, Math.round(sinP * 28));
+            for (let it = 0; it < segs; it++) {
+              const theta = (it / segs) * Math.PI * 2;
+              const nx = Math.cos(theta) * sinP;
+              const ny = cosP;
+              const nz = Math.sin(theta) * sinP;
+
+              // Fresnel rim-glow: brighter near silhouette edges for translucent jellyfish look
+              const viewDot = Math.abs(nx * cam.fx + ny * cam.fy + nz * cam.fz);
+              const fresnel = Math.pow(1.0 - Math.min(1, viewDot), 1.45);
+              // Skip sparse interior points so it feels glassy/translucent
+              if (fresnel < 0.28 && ((ip + it) & 1)) continue;
+
+              const glow = Math.min(1, 0.30 + fresnel * 0.85 + (ip > 10 ? 0.25 : 0));
+              const ch = ip > 10 ? 126 : fresnel > 0.65 ? 35 : fresnel > 0.42 ? 43 : 46; // '~' '#' '+' '.'
+              plot3D(
+                j.x + Math.cos(theta) * ringR,
+                j.y + ly,
+                j.z + Math.sin(theta) * ringR,
+                ch,
+                Math.min(255, Math.round(cr * glow)),
+                Math.min(255, Math.round(cg * glow)),
+                Math.min(255, Math.round(cb * glow))
+              );
+            }
+          }
+
+          // Trailing 3D Tentacles & Frilly Oral Arms
+          for (let k = 0; k < j.tChains.length; k++) {
+            const chn = j.tChains[k];
+            const nodes = chn.nodes;
+            for (let n = 0; n < nodes.length - 1; n++) {
+              const p0 = nodes[n], p1 = nodes[n + 1];
+              const fade = 1.0 - (n / nodes.length) * 0.55;
+              const glyph = chn.isOral ? ((n & 1) ? 83 : 126) : 58; // 'S' '~' or ':'
+              plot3D(p0.x, p0.y, p0.z, glyph, Math.round(cr * fade), Math.round(cg * fade), Math.round(cb * fade));
+              plot3D((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, (p0.z + p1.z) * 0.5, glyph, Math.round(cr * fade * 0.85), Math.round(cg * fade * 0.85), Math.round(cb * fade * 0.85));
+            }
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 12. CREATURE 6: GLIDING MANTA RAY (Flapping Diamond Wings + Whip Tail)
+      // ------------------------------------------------------------------------
+      const manta = {
+        x: 0, y: 1.05, z: -0.9,
+        vx: 0.7, vy: 0, vz: 0.3,
+        fx: 1, fy: 0, fz: 0, rx: 0, ry: 0, rz: 1, ux: 0, uy: 1, uz: 0,
+        pathT: 0.6, wingPhase: 0, roll: 0,
+      };
+
+      function updateManta(dt) {
+        if (!state.visible.manta) return;
+        manta.pathT += dt * 0.28;
+        const s = manta.pathT;
+
+        const tx = Math.cos(s) * 2.25;
+        const ty = 0.98 + Math.sin(s * 1.5) * 0.24;
+        const tz = Math.sin(s * 2.0) * 1.15 - 0.15;
+
+        const dx = tx - manta.x, dy = ty - manta.y, dz = tz - manta.z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        const spd = 0.92;
+        const steer = Math.min(1, dt * 1.8);
+        const prevVx = manta.vx, prevVz = manta.vz;
+        manta.vx += ((dx / dist) * spd - manta.vx) * steer;
+        manta.vy += ((dy / dist) * spd - manta.vy) * steer;
+        manta.vz += ((dz / dist) * spd - manta.vz) * steer;
+
+        manta.x += manta.vx * dt;
+        manta.y += manta.vy * dt;
+        manta.z += manta.vz * dt;
+
+        const turnCross = (prevVx * manta.vz - prevVz * manta.vx) * 2.2;
+        manta.wingPhase += dt * 2.6;
+        buildFishFrame(manta, dt, turnCross);
+      }
+
+      function renderManta() {
+        if (!state.visible.manta) return;
+        const m = manta;
+        const span = 1.08;
+        const chord = 0.76;
+
+        const toW = (lx, ly, lz) => ({
+          x: m.x + m.fx * lx + m.ux * ly + m.rx * lz,
+          y: m.y + m.fy * lx + m.uy * ly + m.ry * lz,
+          z: m.z + m.fz * lx + m.uz * ly + m.rz * lz,
+        });
+
+        // Diamond Flapping Wings
+        for (let iz = -18; iz <= 18; iz++) {
+          const zf = iz / 18; // -1..1 across wingspan
+          const absZ = Math.abs(zf);
+          // Traveling sinusoidal flap wave from body out to wingtips
+          const flapY = Math.sin(m.wingPhase - absZ * 2.2) * 0.24 * Math.pow(absZ, 1.35);
+          const lz = zf * span;
+
+          // Diamond wing chord narrows toward tips
+          const localChord = chord * (1.0 - absZ * 0.86);
+          const xLead = 0.28 - absZ * 0.34;
+          const stepsX = Math.max(3, Math.round((1.0 - absZ * 0.75) * 14));
+
+          for (let ix = 0; ix <= stepsX; ix++) {
+            const xf = ix / stepsX;
+            const lx = xLead - xf * localChord;
+            const thickness = 0.045 * (1.0 - absZ) * Math.sin(xf * Math.PI);
+
+            // Upper dark indigo-teal back
+            const wpTop = toW(lx, flapY + thickness, lz);
+            const lum = 0.35 + 0.55 * (1.0 - absZ * 0.4) + Math.max(0, flapY * 1.4);
+            plot3D(wpTop.x, wpTop.y, wpTop.z, shadeChar(Math.min(1, lum)), Math.round(32 * lum), Math.round(92 * lum), Math.round(148 * lum));
+
+            // Pale cream-cyan underside
+            if (thickness > 0.006) {
+              const wpBot = toW(lx, flapY - thickness, lz);
+              plot3D(wpBot.x, wpBot.y, wpBot.z, 45, 175, 205, 220);
+            }
+          }
+        }
+
+        // Cephalic Horn Fins (front)
+        for (let side = -1; side <= 1; side += 2) {
+          for (let k = 1; k <= 4; k++) {
+            const wp = toW(0.28 + k * 0.045, -0.01, side * (0.12 + k * 0.01));
+            plot3D(wp.x, wp.y, wp.z, 61, 48, 120, 175);
+          }
+        }
+
+        // Slender Trailing Whip Tail
+        for (let k = 1; k <= 14; k++) {
+          const f = k / 14;
+          const tailY = Math.sin(m.wingPhase - f * 3.2) * 0.07 * f;
+          const wp = toW(-0.46 - f * 0.85, tailY, 0);
+          plot3D(wp.x, wp.y, wp.z, f > 0.6 ? 46 : 45, 55, 118, 165);
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 13. Fast Canvas Rasterizer
+      // ------------------------------------------------------------------------
+      function paintFrame() {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.font = `500 ${fontSize}px "JetBrains Mono", "Fira Code", Consolas, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const halfW = cellW * 0.5;
+        const halfH = cellH * 0.5;
+
+        for (let gy = 0; gy < rows; gy++) {
+          const py = gy * cellH + halfH;
+          const rowOff = gy * cols;
+          for (let gx = 0; gx < cols; gx++) {
+            const idx = rowOff + gx;
+            const code = charBuf[idx];
+            if (code === 0) continue;
+
+            ctx.fillStyle = `rgb(${rBuf[idx]},${gBuf[idx]},${bBuf[idx]})`;
+            ctx.fillText(String.fromCharCode(code), gx * cellW + halfW, py);
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------------
+      // 14. Main 60 FPS Animation Loop
+      // ------------------------------------------------------------------------
+      let lastTs = 0;
+
+      function loop(ts) {
+        if (!lastTs) lastTs = ts;
+        const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+        lastTs = ts;
+
+        state.fpsFrames++;
+        if (ts - state.lastFpsTime >= 450) {
+          state.fps = Math.round((state.fpsFrames * 1000) / (ts - state.lastFpsTime));
+          state.fpsFrames = 0;
+          state.lastFpsTime = ts;
+          hudEl.textContent = `reef 3d · ${state.fps} fps · ${foodPellets.length > 0 ? foodPellets.length + ' pellets · ' : ''}drag to orbit`;
+        }
+
+        const simDt = state.paused ? 0 : rawDt * state.speeds[state.speedIdx];
+        if (simDt > 0) {
+          state.time += simDt;
+          fishColliders.length = 0;
+
+          updateFood(simDt);
+          updateAtmosphere(simDt);
+          updateClownfish(simDt);
+          updateBlueTang(simDt);
+          updateMoorishIdol(simDt);
+          updateSchool(simDt);
+          updateJellyfish(simDt);
+          updateManta(simDt);
+          updateAnemone(simDt);
+        }
+
+        updateCamera(rawDt);
+
+        zBuf.fill(1e9);
+        charBuf.fill(0);
+
+        renderAtmosphere();
+        renderFood();
+        renderAnemone();
+        renderClownfish();
+        renderBlueTang();
+        renderMoorishIdol();
+        renderSchool();
+        renderJellyfish();
+        renderManta();
+
+        paintFrame();
+        requestAnimationFrame(loop);
+      }
+
+      // ------------------------------------------------------------------------
+      // 15. Touch Drag Orbit, 2-Finger Pinch-to-Zoom & Mouse Wheel Zoom
+      // ------------------------------------------------------------------------
+      const touchState = {
+        dragging: false,
+        pointers: new Map(),
+        lastX: 0,
+        lastY: 0,
+        lastPinchDist: 0,
+      };
+
+      stage.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('#controls') || e.target.closest('#reefDrawer') || e.target.closest('#restoreUiBtn')) return;
+        stage.setPointerCapture(e.pointerId);
+        touchState.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (touchState.pointers.size === 1) {
+          touchState.dragging = true;
+          touchState.lastX = e.clientX;
+          touchState.lastY = e.clientY;
+          stage.classList.add('dragging');
+        } else if (touchState.pointers.size === 2) {
+          const pts = Array.from(touchState.pointers.values());
+          touchState.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        }
+      });
+
+      stage.addEventListener('pointermove', (e) => {
+        if (!touchState.pointers.has(e.pointerId)) return;
+        touchState.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (touchState.pointers.size === 1 && touchState.dragging) {
+          const dx = e.clientX - touchState.lastX;
+          const dy = e.clientY - touchState.lastY;
+          touchState.lastX = e.clientX;
+          touchState.lastY = e.clientY;
+          cam.targetYaw -= dx * 0.0065;
+          cam.targetPitch = Math.max(-0.55, Math.min(0.85, cam.targetPitch + dy * 0.0055));
+        } else if (touchState.pointers.size === 2) {
+          const pts = Array.from(touchState.pointers.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (touchState.lastPinchDist > 0) {
+            const delta = touchState.lastPinchDist - dist;
+            cam.targetDist = Math.max(2.6, Math.min(7.2, cam.targetDist + delta * 0.012));
+          }
+          touchState.lastPinchDist = dist;
+        }
+      });
+
+      function endPointer(e) {
+        touchState.pointers.delete(e.pointerId);
+        if (touchState.pointers.size < 2) touchState.lastPinchDist = 0;
+        if (touchState.pointers.size === 0) {
+          touchState.dragging = false;
+          stage.classList.remove('dragging');
+        } else if (touchState.pointers.size === 1) {
+          const pt = Array.from(touchState.pointers.values())[0];
+          touchState.lastX = pt.x;
+          touchState.lastY = pt.y;
+        }
+      }
+
+      stage.addEventListener('pointerup', endPointer);
+      stage.addEventListener('pointercancel', endPointer);
+
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        cam.targetDist = Math.max(2.6, Math.min(7.2, cam.targetDist + e.deltaY * 0.0028));
+      }, { passive: false });
+
+      // ------------------------------------------------------------------------
+      // 16. UI Controls & Reef Drawer
+      // ------------------------------------------------------------------------
+      btnPlay.addEventListener('click', () => {
+        state.paused = !state.paused;
+        btnPlay.textContent = state.paused ? 'Play' : 'Pause';
+        btnPlay.classList.toggle('active', state.paused);
+      });
+
+      btnOrbit.addEventListener('click', () => {
+        state.autoOrbit = !state.autoOrbit;
+        btnOrbit.classList.toggle('active', state.autoOrbit);
+      });
+
+      btnSpeed.addEventListener('click', () => {
+        state.speedIdx = (state.speedIdx + 1) % state.speeds.length;
+        btnSpeed.textContent = `${state.speeds[state.speedIdx].toFixed(1)}×`;
+      });
+
+      btnFeed.addEventListener('click', () => {
+        dropFood();
+      });
+
+      btnReef.addEventListener('click', () => {
+        state.drawerOpen = !state.drawerOpen;
+        reefDrawer.classList.toggle('open', state.drawerOpen);
+        btnReef.classList.toggle('active', state.drawerOpen);
+      });
+
+      btnHideUi.addEventListener('click', () => {
+        document.body.classList.add('ui-hidden');
+        state.drawerOpen = false;
+        reefDrawer.classList.remove('open');
+        btnReef.classList.remove('active');
+      });
+
+      restoreUiBtn.addEventListener('click', () => {
+        document.body.classList.remove('ui-hidden');
+      });
+
+      document.querySelectorAll('.toggle-row').forEach((row) => {
+        row.addEventListener('click', () => {
+          const key = row.dataset.creature;
+          state.visible[key] = !state.visible[key];
+          row.classList.toggle('on', state.visible[key]);
+          const activeCount = Object.values(state.visible).filter(Boolean).length;
+          creatureCountEl.textContent = `${activeCount} active`;
+        });
+      });
+
+      window.addEventListener('resize', resize);
+
+      // Initialize Ecosystem & Start
+      resize();
+      initAtmosphere();
+      initAnemone();
+      initMoorishStreamer();
+      initSchool();
+      initJellyfish();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
